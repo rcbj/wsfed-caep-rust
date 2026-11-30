@@ -65,3 +65,5 @@ mod test_demo_pep;
 mod test_demo;
 #[cfg(all(test, feature = "local"))]
 mod test_demo_decisions;
+#[cfg(test)]
+mod test_concurrency;

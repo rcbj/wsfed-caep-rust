@@ -121,19 +121,27 @@ impl RelyingParty {
     /// tracks with `receiver` (`SignalsReceiver::track`). A session that ended
     /// is denied without asking: one the receiver no longer tracks (signed
     /// out and untracked, past its expiry, or ended by a Shared Signals event
-    /// such as CAEP `session-revoked`), or one whose identity provider session
-    /// (SessionNotOnOrAfter) is over.
+    /// such as CAEP `session-revoked`), one whose identity provider session
+    /// (SessionNotOnOrAfter) is over, or one the receiver tracked for a
+    /// different person than `login` names (a session id paired with
+    /// somebody else's sign-in).
     #[cfg(feature = "pep")]
     pub fn decide_session(&self, receiver: &crate::ssf::SignalsReceiver, local_id: &str, login: &Login, access: &crate::pep::Access) -> crate::pep::Decision {
         if login.session_not_on_or_after.is_some_and(|until| until <= chrono::Utc::now()) {
             return crate::pep::Decision::Deny { why: "the identity provider's session has ended".into() };
         }
-        if !receiver.is_tracked(local_id) {
+        if !receiver.is_tracked_for(local_id, login) {
             return crate::pep::Decision::Deny { why: "no signed-in session".into() };
         }
         self.decide(login, access)
     }
 
+    /// Reloads the identity provider's metadata. It takes `&mut self`, so it
+    /// cannot be called on a relying party already shared between request
+    /// threads (`Arc<RelyingParty>`): refresh before sharing, or build a new
+    /// `RelyingParty` and swap the `Arc` the threads read (for example behind
+    /// an `RwLock<Arc<RelyingParty>>`). Every other method takes `&self` and
+    /// is safe to call from many threads at once.
     pub fn refresh_metadata(&mut self) -> Result<&IdpMetadata> {
         let xml = metadata::load_metadata_source(&self.config.idp_metadata, &self.config.idp_ca)?;
         let meta = metadata::read_idp_metadata(&xml, &self.config.idp_entity_id)?;

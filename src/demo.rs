@@ -27,7 +27,8 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tiny_http::{Header, Response, Server, StatusCode};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
 
 const STYLES: &str = include_str!("../demo/public/styles.css");
 /// The events tab's live log (polls `/api/signals`).
@@ -139,13 +140,35 @@ impl App {
         // iya-sts main sets the WS-Federation assertion's SessionIndex to the
         // assertion id. The CAEP session-revoked subject names the sign-on
         // session instead, so the index finds nobody and the end callback is
-        // not asked to drop this login. This demo has that one session.
+        // not asked to drop this login. The event's subject still names the
+        // person: end that person's sessions here, and nobody else's.
         if event.event_type != events::event("session_revoked") || !event.sessions.is_empty() { return; }
-        let ids: Vec<String> = self.sessions.lock().unwrap().drain().map(|(id, _)| id).collect();
-        self.facts.lock().unwrap().clear();
-        if let Some(receiver) = self.receiver.lock().unwrap().as_ref() {
-            for id in &ids { receiver.untrack(id); }
+        let ids = self.sessions_of(&event.subject);
+        if ids.is_empty() { return; }
+        let receiver = self.receiver.lock().unwrap().clone();
+        for id in &ids {
+            self.drop_session(id);
+            if let Some(receiver) = &receiver { receiver.untrack(id); }
         }
+    }
+
+    /// The local sessions whose person (the subject attribute) or mail
+    /// address is the one an event's `subject` names. Empty when it names
+    /// neither.
+    pub(crate) fn sessions_of(&self, subject: &HashMap<String, String>) -> Vec<String> {
+        let person = subject.get("person").map(String::as_str).unwrap_or("");
+        let email = subject.get("email").map(String::as_str).unwrap_or("");
+        if person.is_empty() && email.is_empty() { return Vec::new(); }
+        self.sessions.lock().unwrap().iter().filter(|(_, login)| {
+            let held = crate::ssf::tracked_from("", Some(login), "", None);
+            (!person.is_empty() && held.person == person) || (!email.is_empty() && !held.email.is_empty() && held.email.eq_ignore_ascii_case(email))
+        }).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// The receiver, when one is running, cloned out of its slot so no call
+    /// on it (each may be an HTTP request to the transmitter) holds the slot.
+    fn receiver(&self) -> Option<Arc<SignalsReceiver>> {
+        self.receiver.lock().unwrap().clone()
     }
 
     fn who(&self, sid: &str) -> Option<Login> {
@@ -220,7 +243,7 @@ impl App {
         if path == self.reply_path && self.rp.is_sign_out_cleanup(&probe) {
             if !sid.is_empty() {
                 self.drop_session(&sid);
-                if let Some(receiver) = self.receiver.lock().unwrap().as_ref() { receiver.untrack(&sid); }
+                if let Some(receiver) = self.receiver() { receiver.untrack(&sid); }
             }
             let gif = STANDARD.decode(GIF_B64).unwrap_or_default();
             return (200, vec![("content-type".to_string(), "image/gif".to_string()), ("set-cookie".to_string(), format!("sid=; Path=/; HttpOnly; Max-Age=0{}", self.secure))], gif);
@@ -235,13 +258,15 @@ impl App {
                 Err(_) => return (400, vec![("content-type".to_string(), "text/plain".to_string())], b"Sign-in failed.".to_vec()),
             };
             let session_id = token_url(24);
-            if let Some(receiver) = self.receiver.lock().unwrap().as_ref() { receiver.track(&session_id, &who, None); }
             let next = who.relay_state.clone().filter(|value| value.starts_with('/') && !value.starts_with("//")).unwrap_or_else(|| "/".to_string());
             // The response itself is not kept: only its fingerprint and the
             // facts the Session tab shows.
             let wresult = url::form_urlencoded::parse(form.as_bytes()).find(|(k, _)| k == "wresult").map(|(_, v)| v.into_owned()).unwrap_or_default();
             self.facts.lock().unwrap().insert(session_id.clone(), token_facts(&wresult, &self.rp));
-            self.sessions.lock().unwrap().insert(session_id.clone(), who);
+            // Kept first, then tracked: an ending event that arrives once the
+            // session is tracked finds it here to end.
+            self.sessions.lock().unwrap().insert(session_id.clone(), who.clone());
+            if let Some(receiver) = self.receiver() { receiver.track(&session_id, &who, None); }
             return (303, vec![
                 ("location".to_string(), next),
                 ("set-cookie".to_string(), self.pending("", 0)),
@@ -251,7 +276,7 @@ impl App {
         if path == "/logout" && method == "POST" {
             if !sid.is_empty() {
                 self.drop_session(&sid);
-                if let Some(receiver) = self.receiver.lock().unwrap().as_ref() { receiver.untrack(&sid); }
+                if let Some(receiver) = self.receiver() { receiver.untrack(&sid); }
             }
             let origin = reply_origin(&self.rp.config.reply_url);
             let location = match self.rp.logout(&origin) {
@@ -339,7 +364,7 @@ impl App {
             }
             _ => {
                 let facts = self.facts.lock().unwrap().get(sid).cloned();
-                let tracked = self.receiver.lock().unwrap().as_ref().map(|receiver| receiver.is_tracked(sid));
+                let tracked = self.receiver().map(|receiver| receiver.is_tracked(sid));
                 let held = self.sessions.lock().unwrap().len();
                 format!("{toggle}{}", session_panes(&self.rp, &who, facts.as_ref(), &state, tracked, held))
             }
@@ -1024,42 +1049,127 @@ fn token_url(n: usize) -> String {
     URL_SAFE_NO_PAD.encode(buf)
 }
 
-pub fn serve<F>(port: u16, mut get_app: F) -> std::io::Result<()>
+/// How many requests the demo serves at once. A fixed pool: a burst of
+/// connections waits in the listener's backlog instead of each getting a
+/// thread, and a client that stalls holds one worker for at most
+/// `READ_TIMEOUT`.
+pub const WORKERS: usize = 16;
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_HEAD: usize = 64 * 1024;
+const MAX_BODY: usize = 1024 * 1024;
+
+pub fn serve<F>(port: u16, get_app: F) -> std::io::Result<()>
 where
-    F: FnMut() -> Result<Arc<App>>,
+    F: Fn() -> Result<Arc<App>> + Send + Sync + 'static,
 {
-    let server = Server::http(format!("0.0.0.0:{port}")).map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
+    let listener = TcpListener::bind(("0.0.0.0", port))?;
     println!("wsfed-caep demo on port {port}");
-    for mut request in server.incoming_requests() {
-        let url = request.url().to_string();
-        let path = url.split_once('?').map(|(path, _)| path).unwrap_or(url.as_str());
-        if path == "/healthz" {
-            let _ = request.respond(Response::from_string("ok").with_status_code(StatusCode(200)).with_header(header("content-type", "text/plain")));
-            continue;
-        }
-        let app = match get_app() {
-            Ok(value) => value,
-            Err(err) => {
-                let _ = request.respond(Response::from_string(format!("not ready: {err}\n")).with_status_code(StatusCode(503)).with_header(header("content-type", "text/plain")));
-                continue;
+    serve_on(listener, WORKERS, get_app)
+}
+
+/// Serves `listener` on `workers` threads, each accepting and answering one
+/// connection at a time; returns only if every worker stops.
+pub fn serve_on<F>(listener: TcpListener, workers: usize, get_app: F) -> std::io::Result<()>
+where
+    F: Fn() -> Result<Arc<App>> + Send + Sync + 'static,
+{
+    let listener = Arc::new(listener);
+    let get_app = Arc::new(get_app);
+    let mut joins = Vec::new();
+    for _ in 0..workers.max(1) {
+        let listener = listener.clone();
+        let get_app = get_app.clone();
+        joins.push(std::thread::spawn(move || loop {
+            match listener.accept() {
+                Ok((stream, _)) => answer_connection(stream, get_app.as_ref()),
+                Err(err) => {
+                    eprintln!("demo: accept failed: {err}");
+                    std::thread::sleep(Duration::from_millis(50));
+                }
             }
-        };
-        let mut headers = HashMap::new();
-        for item in request.headers() {
-            headers.insert(item.field.as_str().as_str().to_ascii_lowercase(), item.value.as_str().to_string());
-        }
-        let mut body = Vec::new();
-        let _ = std::io::Read::read_to_end(request.as_reader(), &mut body);
-        let (status, fields, payload) = app.handle(request.method().as_str(), &url, &headers, &body);
-        let mut response = Response::from_data(payload).with_status_code(StatusCode(status));
-        for (name, value) in fields { response.add_header(header(&name, &value)); }
-        let _ = request.respond(response);
+        }));
     }
+    for join in joins { let _ = join.join(); }
     Ok(())
 }
 
-fn header(name: &str, value: &str) -> Header {
-    Header::from_bytes(name.as_bytes(), value.as_bytes()).unwrap_or_else(|_| Header::from_bytes(b"x", b"x").unwrap())
+fn answer_connection<F>(mut stream: TcpStream, get_app: &F)
+where
+    F: Fn() -> Result<Arc<App>>,
+{
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
+    let Some((method, url, headers, body)) = read_request(&mut stream) else {
+        write_answer(&mut stream, (400, vec![("content-type".to_string(), "text/plain".to_string())], b"Bad request".to_vec()));
+        return;
+    };
+    let path = url.split_once('?').map(|(path, _)| path).unwrap_or(url.as_str());
+    if path == "/healthz" {
+        write_answer(&mut stream, (200, vec![("content-type".to_string(), "text/plain".to_string())], b"ok".to_vec()));
+        return;
+    }
+    let answer = match get_app() {
+        Ok(app) => app.handle(&method, &url, &headers, &body),
+        Err(err) => (503, vec![("content-type".to_string(), "text/plain".to_string())], format!("not ready: {err}\n").into_bytes()),
+    };
+    write_answer(&mut stream, answer);
+}
+
+/// One HTTP/1.1 request: method, target, lower-cased headers and the body
+/// (Content-Length only). None when it is malformed, too large or stalls.
+fn read_request(stream: &mut TcpStream) -> Option<(String, String, HashMap<String, String>, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let head_end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") { break pos + 4; }
+        if buf.len() > MAX_HEAD { return None; }
+        let n = io::Read::read(stream, &mut chunk).ok()?;
+        if n == 0 { return None; }
+        buf.extend_from_slice(&chunk[..n]);
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next()?.split_whitespace();
+    let method = first.next()?.to_string();
+    let url = first.next()?.to_string();
+    let mut headers = HashMap::new();
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+    }
+    if headers.contains_key("transfer-encoding") { return None; }
+    let length: usize = match headers.get("content-length") {
+        Some(text) => text.parse().ok()?,
+        None => 0,
+    };
+    if length > MAX_BODY { return None; }
+    let mut body = buf[head_end..].to_vec();
+    while body.len() < length {
+        let n = io::Read::read(stream, &mut chunk).ok()?;
+        if n == 0 { return None; }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    body.truncate(length);
+    Some((method, url, headers, body))
+}
+
+fn write_answer(stream: &mut TcpStream, (status, fields, payload): Answer) {
+    let reason = match status {
+        200 => "OK", 204 => "No Content", 302 => "Found", 303 => "See Other", 400 => "Bad Request",
+        401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 500 => "Internal Server Error",
+        503 => "Service Unavailable", _ => "Status",
+    };
+    let mut head = format!("HTTP/1.1 {status} {reason}\r\n");
+    for (name, value) in fields {
+        // A header value never carries a line break into the response.
+        if name.contains(['\r', '\n']) || value.contains(['\r', '\n']) { continue; }
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str(&format!("content-length: {}\r\nconnection: close\r\n\r\n", payload.len()));
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&payload);
+    let _ = stream.flush();
 }
 
 fn loopback(host: &str) -> bool {
@@ -1165,11 +1275,15 @@ pub fn main_args() -> i32 {
     let holder: Arc<Mutex<Option<Arc<App>>>> = Arc::new(Mutex::new(None));
     let holder_for = holder.clone();
     let err = serve(port, move || {
-        if let Some(app) = holder_for.lock().unwrap().clone() { return Ok(app); }
+        // Built once: the slot stays locked while the first request builds
+        // the application and starts its receiver, so concurrent first
+        // requests wait for that one build instead of each making an
+        // application (and a receiver) of their own. The receiver is started
+        // before the application is published, so no sign-in is untracked.
+        let mut slot = holder_for.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(app) = slot.clone() { return Ok(app); }
         let (party, raw) = load_party(&path, port, &public, given)?;
-        let sessions_slot: Arc<Mutex<Option<Arc<Mutex<HashMap<String, Login>>>>>> = Arc::new(Mutex::new(None));
         let app = Arc::new(App::new(party, None));
-        *sessions_slot.lock().unwrap() = Some(app.sessions_handle());
         let signals_off = raw.get("signals").and_then(|item| item.as_bool()) == Some(false);
         let ssf_block = raw.get("ssf").and_then(|item| item.as_object());
         let transmitter_of = ssf_block.and_then(|ssf| ssf.get("transmitter")).and_then(|item| item.as_str()).unwrap_or("");
@@ -1203,8 +1317,11 @@ pub fn main_args() -> i32 {
                     // The receiver's own identity at the transmitter: the
                     // realm-issued ssf.clientCertificate/clientKey, else the
                     // relying party's key pair (Resolved::ssf_tls_client).
-                    let sessions = app.sessions_handle();
-                    match SignalsReceiver::new(transmitter, Arc::new(move |ids, _| { for id in ids { sessions.lock().unwrap().remove(id); } Ok(()) }), ReceiverOptions {
+                    let ending = Arc::downgrade(&app);
+                    match SignalsReceiver::new(transmitter, Arc::new(move |ids, _| {
+                        if let Some(app) = ending.upgrade() { for id in ids { app.drop_session(id); } }
+                        Ok(())
+                    }), ReceiverOptions {
                         tls: Some(TlsConfig { ca: app.rp.config.idp_ca.clone(), cert, key }),
                         poll_interval_ms: interval,
                         add_subjects: add_subjects.unwrap_or(true),
@@ -1240,7 +1357,7 @@ pub fn main_args() -> i32 {
                 }
             }
         }
-        *holder_for.lock().unwrap() = Some(app.clone());
+        *slot = Some(app.clone());
         Ok(app)
     });
     if let Err(err) = err { eprintln!("{err}"); return 1; }

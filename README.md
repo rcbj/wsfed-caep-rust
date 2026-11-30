@@ -70,6 +70,20 @@ match decision {
 
 The section is off unless present, and a build without the feature refuses it; a section without `mode` is `local`, so a `pep`-only build must say `"mode": "central"`. The PEP's key must be its own, and only the claims the realm's AuthZEN catalogue declares are sent. Every PEP failure (no policy yet, iya-sts unreachable, an engine fault, a panic while deciding) is `Unavailable`, which `http_status()` answers 403 like a Deny; in `central` mode a failed evaluation or heartbeat also empties the Permit cache. A `SignalsReceiver` given the PEP (`ReceiverOptions::pep`) asks its stream for `pep-policies-changed` and tells the PEP whether the stream is up (`requested`/`excluded`) or `down`, so a `local` PEP polls while it cannot hear the event. The demo protects `GET /orders/<id>` and `GET /attribute-protected` with the PEP.
 
+## Thread safety
+
+A web application shares this library between its request threads. The contract:
+
+- **`RelyingParty`** is `Send + Sync`; share one in an `Arc`. `login`, `handle_reply`, `logout`, `metadata_xml`, `decide` and `decide_session` take `&self` and may run on many threads at once. The replay cache inside it records each assertion id under one lock, so the same response posted twice at once is accepted once. **`refresh_metadata` takes `&mut self`**, so it cannot run on a relying party already shared: refresh before sharing it, or build a new `RelyingParty` and swap the `Arc` your threads read (for example an `RwLock<Arc<RelyingParty>>`).
+- **`SignalsReceiver`** is `Send + Sync` and is made as an `Arc`; share that. `start` and `stop` are serialised: concurrent starts make one stream and one poll thread, and a `stop` called while a `start` is still talking to the transmitter waits for it and then stops it. `track` and `untrack` may run on any thread; the Add and Remove Subject calls for one person are made one at a time, under a lock for that person only, so the transmitter's subscription follows the order the sessions changed. Those calls are HTTP requests on the caller's thread, bounded by the HTTP client's timeout: do not call `track` or `untrack` while holding a lock of your own that other requests need. The `on_end` callback and the `on` handlers run on the poll thread; they must not call `stop`.
+- **`decide_session`** denies a session id the receiver no longer tracks, and one it tracked for a different person than the `Login` presented with it (compared by the subject attribute, else the mail address).
+- **`MemorySessionIndex`** and **`MemoryReplayCache`** are cheap clones of one shared store, safe under concurrent add, remove and find.
+- **`Pep`** (features `pep`, `local`) is shared as the `Arc` `RelyingParty::pep` answers.
+
+The demo serves requests on a fixed pool of 16 threads (`demo::WORKERS`), each answering one connection at a time with a 10 s read timeout, so a burst of connections waits in the backlog instead of each getting a thread, and a client that stalls holds one worker. Per-user state lives in each session, keyed by the signed `sid` cookie; nothing is process-wide but the events log, which every signed-in user sees (a demonstration choice the Events tab states). A CAEP `session-revoked` ends only the sessions of the person or mail address it names.
+
+`src/test_concurrency.rs` is the concurrency suite (every test is named `concurrency_*`): threads released together by a barrier, repeated over many rounds. It covers several users signing in at once through the demo (in process and over real sockets, with stalled clients), one assertion posted from many threads, the session index and the replay cache under concurrent use, a `session-revoked` for one of several signed-in users, concurrent `track` and `untrack` of one person, concurrent starts, a stop during a start, and polls racing `stop`. `cargo test concurrency` runs it alone; `docker build --target test .` (and CI) runs it with everything else.
+
 ## Tests
 
 ```bash

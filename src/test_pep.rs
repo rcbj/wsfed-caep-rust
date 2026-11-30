@@ -381,6 +381,23 @@ mod with_pep {
         assert_eq!(asked(), 1, "nothing ended was asked about");
     }
 
+    /// Regression (#42): a session id paired with somebody else's sign-in
+    /// was decided for that sign-in: `decide_session` asked only whether the
+    /// id was tracked.
+    #[test]
+    fn a_session_tracked_for_another_person_is_denied_without_asking() {
+        let pdp = start_pdp();
+        let tx = Stub::new();
+        let rp = create(json!({"pep": pep_section(pdp, "session", json!({}))})).unwrap();
+        let receiver = SignalsReceiver::new(&tx.url, Arc::new(|_, _| Ok(())), ReceiverOptions { poll_interval_ms: 60_000, ..ReceiverOptions::default() }).unwrap();
+        let access = Access::new("read", "order", "42");
+        receiver.track("L-bob", &login_of("bob", "IDP-B1"), None);
+        assert!(matches!(rp.decide_session(&receiver, "L-bob", &login(), &access), Decision::Deny { .. }), "bob's session id with alice's login");
+        assert_eq!(pdp.count("/access/v1/evaluation"), 0, "denied without asking");
+        receiver.track("L-alice", &login(), None);
+        assert!(rp.decide_session(&receiver, "L-alice", &login(), &access).is_permit());
+    }
+
     /// A stream that names subjects carries only events about them (iya-sts
     /// under `default_subjects` ALL), and `pep-policies-changed` is about the
     /// application: a receiver that adds people names the application too,
