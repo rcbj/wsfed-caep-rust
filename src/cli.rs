@@ -44,6 +44,25 @@ fn strip_file(value: &str) -> &str {
     value.strip_prefix("file:").unwrap_or(value)
 }
 
+/// Absolute path of a key or certificate `generate-keys` is about to write.
+///
+/// `canonicalize` only succeeds when the parent directory already exists. A missing
+/// `generated/` used to fall back to `.`, so the pair landed in the process working
+/// directory (`./rp.key`) and the installer then could not read `demo/generated/rp.crt`.
+fn written_path(path: &str) -> PathBuf {
+    let path = Path::new(path);
+    let name = path.file_name().unwrap_or_default();
+    let parent = path.parent().filter(|item| !item.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| {
+        if parent.is_absolute() {
+            parent.to_path_buf()
+        } else {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join(parent)
+        }
+    });
+    parent.join(name)
+}
+
 /// The common name `generate-keys` gives the relying party's certificate.
 pub const DEFAULT_COMMON_NAME: &str = "wsfed-caep-rust demo RP";
 
@@ -94,8 +113,8 @@ fn key_paths(args: &HashMap<String, String>) -> std::result::Result<(String, Str
     if key.is_empty() || cert.is_empty() {
         return Err(format!("generate-keys needs --config, or --key and --cert\n\n{USAGE}"));
     }
-    let key = std::fs::canonicalize(Path::new(&key).parent().unwrap_or(Path::new("."))).unwrap_or_else(|_| PathBuf::from(".")).join(Path::new(&key).file_name().unwrap_or_default());
-    let cert_abs = std::fs::canonicalize(Path::new(&cert).parent().unwrap_or(Path::new("."))).unwrap_or_else(|_| PathBuf::from(".")).join(Path::new(&cert).file_name().unwrap_or_default());
+    let key = written_path(&key);
+    let cert_abs = written_path(&cert);
     let name = CertificateName { common_name: clip_runes(&common_name, 64), unit: clip_runes(&realm, 64), uri: realm };
     Ok((key.to_string_lossy().into_owned(), cert_abs.to_string_lossy().into_owned(), name))
 }

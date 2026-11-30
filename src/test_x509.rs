@@ -101,3 +101,31 @@ fn a_long_realm_is_clipped_in_the_subject_and_whole_in_the_alt_name() {
     assert_eq!(x509util::subject_string(&plain.certificate_der), "CN=rp");
     assert!(x509util::subject_alt_uris(&plain.certificate_der).is_empty());
 }
+
+#[test]
+fn generate_keys_creates_a_missing_parent_directory() {
+    let dir = std::env::temp_dir().join(format!("wsfed-x509-missing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("wsfed.json");
+    std::fs::write(
+        &config,
+        r#"{"realm":"http://localhost:3000/","replyUrl":"http://localhost:3000/wsfed","idpMetadata":"x","privateKey":"generated/k.pem","certificate":"generated/c.pem"}"#,
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    let code = cli::main(
+        &["generate-keys".into(), "--config".into(), config.display().to_string(), "--bits".into(), "2048".into()],
+        &mut out,
+    );
+    let text = String::from_utf8_lossy(&out);
+    assert_eq!(code, 0, "{text}");
+    let root = std::fs::canonicalize(&dir).unwrap();
+    let key_path = root.join("generated").join("k.pem");
+    let cert_path = root.join("generated").join("c.pem");
+    assert!(key_path.is_file(), "key was not written to {key_path:?}\n{text}");
+    assert!(cert_path.is_file(), "certificate was not written to {cert_path:?}\n{text}");
+    assert!(text.contains(key_path.to_str().unwrap_or("generated/k.pem")), "{text}");
+    assert!(!text.contains("Wrote the private key  ./k.pem"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
