@@ -365,7 +365,7 @@ def ssf_calls(files: dict, base: str) -> list[dict]:
 def plan_for(files: dict, base: str, test_user: str) -> list[dict]:
     calls = [
         {"method": "POST", "path": f"{base}/admin-api/applications/create", "why": f"register the relying party {files['realm']}",
-         "body": {"identifier": files["realm"], "name": "wsfed-caep-rust demo", "protocols": ["wsfed"],
+         "body": {"identifier": files["realm"], "name": "wsfed-caep demo", "protocols": ["wsfed"],
                   "fields": {"wsfedRealm": [files["realm"]], "wsfedReplyUrl": [files["reply_url"]]}}},
         {"method": "POST", "path": f"{base}/admin-api/applications/add", "why": "(only if it already exists) register the reply URL on it",
          "body": {"application": files["realm"], "attribute": "wsfedReplyUrl", "value": files["reply_url"]}},
