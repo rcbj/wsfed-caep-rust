@@ -67,6 +67,8 @@ struct State {
     subject_status: u16,
     /// Every Add/Remove Subject call: "add" or "remove", and its body.
     subject_calls: Vec<(String, Value)>,
+    /// Milliseconds the configuration document waits before it answers.
+    config_delay_ms: u64,
 }
 
 pub(crate) struct Stub {
@@ -91,7 +93,6 @@ impl Stub {
     /// A poll stream that already exists: GET lists it, PATCH merges into it.
     pub(crate) fn add_stream(&self, stream: Value) { self.state.lock().unwrap().streams.push(stream); }
 
-    #[cfg(feature = "pep")]
     /// How many streams POST created.
     pub(crate) fn created(&self) -> i64 { self.state.lock().unwrap().created }
 
@@ -111,6 +112,9 @@ impl Stub {
 
     /// Every Add/Remove Subject call received, in order.
     pub(crate) fn subject_calls(&self) -> Vec<(String, Value)> { self.state.lock().unwrap().subject_calls.clone() }
+
+    /// Answer the configuration document only after `ms` milliseconds.
+    pub(crate) fn delay_config(&self, ms: u64) { self.state.lock().unwrap().config_delay_ms = ms; }
 
     /// Every verification request the stub was sent.
     pub(crate) fn verifications(&self) -> Vec<Value> { self.state.lock().unwrap().verifications.clone() }
@@ -139,6 +143,7 @@ impl Stub {
             subject_endpoints: false,
             subject_status: 0,
             subject_calls: Vec::new(),
+            config_delay_ms: 0,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let state_for = state.clone();
@@ -187,6 +192,10 @@ fn serve(listener: TcpListener, state: Arc<Mutex<State>>, stop: Arc<AtomicBool>,
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let Some((method, path, body)) = read_http(&mut stream) else { continue };
         let path = path.split('?').next().unwrap_or("");
+        if path == "/.well-known/ssf-configuration" {
+            let delay = state.lock().unwrap().config_delay_ms;
+            if delay > 0 { thread::sleep(Duration::from_millis(delay)); }
+        }
         let (status, payload) = answer(&state, &url, &method, path, &body);
         let raw = if status == 204 { Vec::new() } else { serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec()) };
         let head = format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", raw.len());
@@ -330,7 +339,7 @@ fn read_http(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
     Some((method, path, buf[header_end..end].to_vec()))
 }
 
-struct MemLog { errors: Mutex<Vec<String>> }
+pub(crate) struct MemLog { pub(crate) errors: Mutex<Vec<String>> }
 impl SignalsLog for MemLog {
     fn info(&self, _: &str) {}
     fn warn(&self, message: &str) { self.errors.lock().unwrap().push(format!("warn: {message}")); }
@@ -583,7 +592,7 @@ fn refuses_a_transmitter_without_poll_delivery() {
 // Add Subject and Remove Subject (SSF 1.0 sections 8.1.3.2 and 8.1.3.3).
 // ---------------------------------------------------------------------------
 
-fn quiet() -> Arc<MemLog> { Arc::new(MemLog { errors: Mutex::new(Vec::new()) }) }
+pub(crate) fn quiet() -> Arc<MemLog> { Arc::new(MemLog { errors: Mutex::new(Vec::new()) }) }
 
 /// A running receiver on `stub` (a long poll interval: the tests poll).
 fn running(stub: &Stub, log: Arc<MemLog>, add_subjects: bool) -> Arc<SignalsReceiver> {
@@ -593,7 +602,7 @@ fn running(stub: &Stub, log: Arc<MemLog>, add_subjects: bool) -> Arc<SignalsRece
     receiver
 }
 
-fn iss_sub(stub: &Stub, person: &str) -> Value {
+pub(crate) fn iss_sub(stub: &Stub, person: &str) -> Value {
     json!({"format": "iss_sub", "iss": stub.url, "sub": format!("urn:uuid:{person}")})
 }
 

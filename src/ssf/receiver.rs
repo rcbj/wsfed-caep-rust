@@ -152,6 +152,16 @@ pub struct SignalsReceiver {
     pep_stream: Mutex<Option<crate::pep::EventStream>>,
     state: Mutex<State>,
     running: AtomicBool,
+    /// Held for the whole of `start` and `stop`, so two starts make one
+    /// stream and one poll thread, and a `stop` called while a `start` is
+    /// still talking to the transmitter waits for it and then stops it
+    /// rather than being undone by it.
+    lifecycle: Mutex<()>,
+    /// One lock per subject (person, else email) while a `track` or a
+    /// `forget` decides and makes its Add or Remove Subject call, so the
+    /// calls for one person reach the transmitter in the order the index
+    /// changed. Entries go when nobody holds them.
+    subject_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     inflight: Mutex<Option<Arc<Flight>>>,
     stop_tx: Mutex<Option<Sender<()>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -217,6 +227,8 @@ impl SignalsReceiver {
             pep_stream: Mutex::new(None),
             state: Mutex::new(State { config: Map::new(), stream: Map::new(), keys: Vec::new(), keys_at: None, ack: Vec::new(), errs: Map::new(), handlers }),
             running: AtomicBool::new(false),
+            lifecycle: Mutex::new(()),
+            subject_locks: Mutex::new(HashMap::new()),
             inflight: Mutex::new(None),
             stop_tx: Mutex::new(None),
             thread: Mutex::new(None),
@@ -235,6 +247,25 @@ impl SignalsReceiver {
         self.index.contains(local_id)
     }
 
+    /// Whether `local_id` is tracked (as `is_tracked`) AND was tracked for
+    /// the person `login` names: the same subject attribute value, else the
+    /// same mail address. A session id presented with somebody else's login
+    /// is not that person's session.
+    pub fn is_tracked_for(&self, local_id: &str, login: &Login) -> bool {
+        let Some(tracked) = self.index.get(local_id) else { return false };
+        let presented = tracked_from(local_id, Some(login), &self.subject_attribute, None);
+        if !tracked.person.is_empty() || !presented.person.is_empty() {
+            return tracked.person == presented.person;
+        }
+        !tracked.email.is_empty() && tracked.email.eq_ignore_ascii_case(&presented.email)
+    }
+
+    /// Whether the receiver is polling: `start` succeeded and `stop` has
+    /// not been called since.
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
     pub fn stream(&self) -> Map<String, Value> {
         self.state.lock().unwrap().stream.clone()
     }
@@ -247,8 +278,35 @@ impl SignalsReceiver {
     /// sign-in does not fail because the transmitter refused a subject.
     pub fn track(&self, local_id: &str, login: &Login, expires_at: Option<DateTime<Utc>>) {
         let session = tracked_from(local_id, Some(login), &self.subject_attribute, expires_at);
+        let lock = self.subject_lock(&session);
+        let _held = lock.as_ref().map(|item| item.lock().unwrap_or_else(|e| e.into_inner()));
         self.index.add(session.clone());
         self.subject_call(true, &session);
+        drop(_held);
+        self.release_subject_lock(&session, lock);
+    }
+
+    fn subject_key(session: &Session) -> Option<String> {
+        if !session.person.is_empty() { return Some(format!("p:{}", session.person)); }
+        if !session.email.is_empty() { return Some(format!("e:{}", session.email.to_ascii_lowercase())); }
+        None
+    }
+
+    /// The lock for this session's subject (none for a session that names
+    /// nobody, which never causes a subject call).
+    fn subject_lock(&self, session: &Session) -> Option<Arc<Mutex<()>>> {
+        let key = Self::subject_key(session)?;
+        let mut locks = self.subject_locks.lock().unwrap_or_else(|e| e.into_inner());
+        Some(locks.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))).clone())
+    }
+
+    /// Drops the map's entry once no other caller holds or waits for it.
+    fn release_subject_lock(&self, session: &Session, lock: Option<Arc<Mutex<()>>>) {
+        let (Some(key), Some(lock)) = (Self::subject_key(session), lock) else { return };
+        let mut locks = self.subject_locks.lock().unwrap_or_else(|e| e.into_inner());
+        // Two references: the map's and ours. Clones are made only under
+        // this map lock, so the count cannot grow while it is held.
+        if Arc::strong_count(&lock) == 2 { locks.remove(&key); }
     }
 
     /// Stops tracking a local session; when it was the person's last one,
@@ -260,6 +318,17 @@ impl SignalsReceiver {
     pub fn subjects_health(&self) -> SubjectsHealth { self.subjects.lock().unwrap().clone() }
 
     fn forget(&self, local_id: &str) {
+        // The subject is known only from the tracked entry; look it up, lock
+        // the subject, then take the entry under that lock.
+        let Some(peek) = self.index.get(local_id) else { return };
+        let lock = self.subject_lock(&peek);
+        let held = lock.as_ref().map(|item| item.lock().unwrap_or_else(|e| e.into_inner()));
+        self.forget_locked(local_id);
+        drop(held);
+        self.release_subject_lock(&peek, lock);
+    }
+
+    fn forget_locked(&self, local_id: &str) {
         let Some(session) = self.index.take(local_id) else { return };
         let others = if !session.person.is_empty() {
             self.index.by_person(&session.person)
@@ -344,6 +413,9 @@ impl SignalsReceiver {
     }
 
     pub fn start(self: &Arc<Self>) -> Result<()> {
+        // One start (or stop) at a time: a second concurrent start waits and
+        // then finds the receiver running.
+        let _lifecycle = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         if self.running.load(Ordering::SeqCst) { return Ok(()); }
         let config = self.discover()?;
         self.state.lock().unwrap().config = config;
@@ -372,7 +444,10 @@ impl SignalsReceiver {
         let (done_tx, done_rx) = mpsc::channel();
         *self.stop_tx.lock().unwrap() = Some(stop_tx);
         *self.done_rx.lock().unwrap() = Some(done_rx);
-        self.running.store(true, Ordering::SeqCst);
+        if self.running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            // Unreachable under the lifecycle lock; never two poll threads.
+            return Ok(());
+        }
         // A transmitter narrows a stream that names subjects to those
         // subjects (iya-sts under default_subjects ALL; SSF 1.0 8.1.3).
         // `pep-policies-changed` is about the application the PEP is embedded
@@ -395,6 +470,8 @@ impl SignalsReceiver {
     }
 
     pub fn stop(&self) {
+        // Waits for a start in progress, so start-then-stop ends stopped.
+        let _lifecycle = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         self.running.store(false, Ordering::SeqCst);
         // A stopped receiver hears nothing: the PEP polls from now on.
         #[cfg(feature = "pep")]
@@ -614,7 +691,8 @@ impl SignalsReceiver {
         if event_type == events::event("verification") || event_type == events::event("stream_updated") { return Vec::new(); }
         if let Some(idp_session) = subject.get("idp_session") {
             if !idp_session.is_empty() {
-                let found = self.index.by_idp_session(idp_session);
+                let person = subject.get("person").map(String::as_str).unwrap_or("");
+                let found = self.index.by_idp_session_of(idp_session, person);
                 if !found.is_empty() || event_type == events::event("session_revoked") { return found; }
             }
         }

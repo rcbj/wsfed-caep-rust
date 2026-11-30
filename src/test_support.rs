@@ -103,6 +103,9 @@ pub struct AssertionOptions {
     pub extra_attributes: String,
     pub bare_confirmation: bool,
     pub no_conditions_expiry: bool,
+    /// The person the assertion names (nameidentifier `urn:uuid:<person>`,
+    /// mail `<person>@example.com`); "alice" when empty.
+    pub person: String,
 }
 
 impl Default for AssertionOptions {
@@ -111,7 +114,7 @@ impl Default for AssertionOptions {
             audience: None, recipient: None, recipient_set: false, in_response_to: String::new(),
             not_on_or_after: Duration::seconds(300), not_on_or_after_set: false, issuer: String::new(),
             name_id: String::new(), session_index: String::new(), extra_attributes: String::new(),
-            bare_confirmation: false, no_conditions_expiry: false,
+            bare_confirmation: false, no_conditions_expiry: false, person: String::new(),
         }
     }
 }
@@ -134,9 +137,10 @@ pub fn assertion_xml(opts: &AssertionOptions) -> Made {
     let name = if opts.name_id.is_empty() { "alice-1234" } else { opts.name_id.as_str() };
     let session = if opts.session_index.is_empty() { "_session1" } else { opts.session_index.as_str() };
     let audience = opts.audience.clone().unwrap_or_else(|| REALM.to_string());
+    let person = if opts.person.is_empty() { "alice" } else { opts.person.as_str() };
     let claims = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims";
     let xml = format!(
-        "<saml:Assertion xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"{aid}\" Version=\"2.0\" IssueInstant=\"{}\"><saml:Issuer>{issuer}</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\">{name}</saml:NameID>{confirmation}</saml:Subject><saml:Conditions NotBefore=\"{}\"{expiry}><saml:AudienceRestriction><saml:Audience>{audience}</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"{claims}/nameidentifier\"><saml:AttributeValue>urn:uuid:alice</saml:AttributeValue></saml:Attribute><saml:Attribute Name=\"{claims}/emailaddress\" FriendlyName=\"mail\"><saml:AttributeValue>alice@example.com</saml:AttributeValue></saml:Attribute><saml:Attribute Name=\"http://schemas.microsoft.com/ws/2008/06/identity/claims/role\"><saml:AttributeValue>staff</saml:AttributeValue><saml:AttributeValue>admins</saml:AttributeValue></saml:Attribute>{}</saml:AttributeStatement><saml:AuthnStatement AuthnInstant=\"{}\" SessionIndex=\"{session}\"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement></saml:Assertion>",
+        "<saml:Assertion xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"{aid}\" Version=\"2.0\" IssueInstant=\"{}\"><saml:Issuer>{issuer}</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\">{name}</saml:NameID>{confirmation}</saml:Subject><saml:Conditions NotBefore=\"{}\"{expiry}><saml:AudienceRestriction><saml:Audience>{audience}</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"{claims}/nameidentifier\"><saml:AttributeValue>urn:uuid:{person}</saml:AttributeValue></saml:Attribute><saml:Attribute Name=\"{claims}/emailaddress\" FriendlyName=\"mail\"><saml:AttributeValue>{person}@example.com</saml:AttributeValue></saml:Attribute><saml:Attribute Name=\"http://schemas.microsoft.com/ws/2008/06/identity/claims/role\"><saml:AttributeValue>staff</saml:AttributeValue><saml:AttributeValue>admins</saml:AttributeValue></saml:Attribute>{}</saml:AttributeStatement><saml:AuthnStatement AuthnInstant=\"{}\" SessionIndex=\"{session}\"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement></saml:Assertion>",
         iso(Duration::zero()), iso(Duration::seconds(-5)), opts.extra_attributes, iso(Duration::seconds(-1))
     );
     Made { xml, id: aid }
