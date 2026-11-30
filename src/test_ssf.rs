@@ -33,8 +33,8 @@ fn jwk_of(key: &RsaPrivateKey, kid: &str) -> Map<String, Value> {
         "kid": kid,
         "alg": "RS256",
         "use": "sig",
-        "n": b64(&public.n().to_bytes_be()),
-        "e": b64(&public.e().to_bytes_be()),
+        "n": b64(&public.n().to_be_bytes_trimmed_vartime()),
+        "e": b64(&public.e().to_be_bytes_trimmed_vartime()),
     }).as_object().unwrap().clone()
 }
 
@@ -124,8 +124,8 @@ impl Stub {
     pub(crate) fn fail_polls(&self, status: u16) { self.state.lock().unwrap().poll_status = status; }
 
     pub(crate) fn new() -> Self {
-        let key = RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
-        let other = RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
+        let key = RsaPrivateKey::new(&mut rand::rng(), 2048).unwrap();
+        let other = RsaPrivateKey::new(&mut rand::rng(), 2048).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let url = format!("http://127.0.0.1:{port}");
@@ -383,8 +383,8 @@ fn opts(log: Arc<MemLog>, index: Option<MemorySessionIndex>, interval: i64) -> R
 
 #[test]
 fn verifies_a_set_and_refuses_the_wrong_key() {
-    let key = RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
-    let other = RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
+    let key = RsaPrivateKey::new(&mut rand::rng(), 2048).unwrap();
+    let other = RsaPrivateKey::new(&mut rand::rng(), 2048).unwrap();
     let jwk = jwk_of(&key, "k1");
     let (_header, payload) = verify_compact_jws(&sign_jws(&json!({"a": 1}), &key, None), &[jwk.clone()]).unwrap();
     let value = payload.get("a").unwrap();

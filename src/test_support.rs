@@ -12,7 +12,6 @@ use base64::Engine;
 use cbc::Encryptor;
 use chrono::{Duration, Utc};
 use cipher::{block_padding::Pkcs7, BlockModeEncrypt, KeyIvInit};
-use rand::rngs::OsRng;
 use rsa::traits::PublicKeyParts;
 use rsa::{Oaep, RsaPrivateKey, RsaPublicKey};
 use sha1::Sha1;
@@ -190,11 +189,11 @@ pub fn encrypt(plain: &str, cipher_name: &str, transport: &str, wrapper: &str) -
     let _ = public.n();
     let (wrapped, key_method) = match transport {
         "mgf1p" => {
-            let wrapped = public.encrypt(&mut OsRng, Oaep::new::<Sha1>(), &key).map_err(|err| crate::fail("decryption", err.to_string()))?;
+            let wrapped = public.encrypt(&mut rand::rng(), Oaep::<Sha1>::new(), &key).map_err(|err| crate::fail("decryption", err.to_string()))?;
             (wrapped, "<xenc:EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p\"/>".to_string())
         }
         "oaep256" => {
-            let wrapped = public.encrypt(&mut OsRng, Oaep::new::<Sha256>(), &key).map_err(|err| crate::fail("decryption", err.to_string()))?;
+            let wrapped = public.encrypt(&mut rand::rng(), Oaep::<Sha256>::new(), &key).map_err(|err| crate::fail("decryption", err.to_string()))?;
             (wrapped, "<xenc:EncryptionMethod Algorithm=\"http://www.w3.org/2009/xmlenc11#rsa-oaep\"><ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/><xenc11:MGF xmlns:xenc11=\"http://www.w3.org/2009/xmlenc11#\" Algorithm=\"http://www.w3.org/2009/xmlenc11#mgf1sha256\"/></xenc:EncryptionMethod>".to_string())
         }
         other => return Err(crate::fail("decryption", other)),

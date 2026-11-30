@@ -83,8 +83,8 @@ pub(crate) fn build(config: &Resolved, issuer: &str) -> Result<Option<Arc<Pep>>>
 fn rsa_thumbprint(key: &RsaPrivateKey) -> String {
     let jwk = json!({
         "kty": "RSA",
-        "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-        "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be()),
+        "n": URL_SAFE_NO_PAD.encode(key.n().to_be_bytes_trimmed_vartime()),
+        "e": URL_SAFE_NO_PAD.encode(key.e().to_be_bytes_trimmed_vartime()),
     });
     iya_pep::jwk_thumbprint(&jwk).unwrap_or_default()
 }

@@ -48,7 +48,7 @@ fn spec_of(alg: &str) -> Option<(&'static str, &'static str, bool)> {
 fn rsa_key(jwk: &Map<String, Value>) -> Option<RsaPublicKey> {
     let n = b64url(&text_of(jwk, "n"), "key").ok()?;
     let e = b64url(&text_of(jwk, "e"), "key").ok()?;
-    RsaPublicKey::new(rsa::BigUint::from_bytes_be(&n), rsa::BigUint::from_bytes_be(&e)).ok()
+    RsaPublicKey::new(rsa::BoxedUint::from_be_slice_vartime(&n), rsa::BoxedUint::from_be_slice_vartime(&e)).ok()
 }
 
 fn verify_rsa(key: &RsaPublicKey, hash_name: &str, pss: bool, data: &[u8], signature: &[u8]) -> bool {

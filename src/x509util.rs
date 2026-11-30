@@ -6,7 +6,6 @@ use crate::signature::IdpCert;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use pem::Pem;
-use rand::rngs::OsRng;
 use chrono::{Datelike, Timelike};
 use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
@@ -131,7 +130,7 @@ pub fn create_named_key_pair(name: &CertificateName, days: i64, bits: usize) -> 
     let unit = clip(&name.unit);
     let days = if days <= 0 { 1095 } else { days };
     let bits = if bits == 0 { 3072 } else { bits };
-    let private_key = RsaPrivateKey::new(&mut OsRng, bits).map_err(|err| fail("config", err.to_string()))?;
+    let private_key = RsaPrivateKey::new(&mut rand::rng(), bits).map_err(|err| fail("config", err.to_string()))?;
     let mut serial = rand::random::<[u8; 16]>();
     serial[0] &= 0x7f;
     if serial[0] == 0 { serial[0] = 1; }
