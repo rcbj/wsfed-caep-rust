@@ -180,6 +180,9 @@ def endpoints_for(realm: str, reply_url: str, options: dict) -> dict:
         base = urllib.parse.urlsplit(public if public.endswith("/") else f"{public}/")
 
         def move(value: str) -> str:
+            # An identifier that is not an http(s) URL is the application name and stays as written.
+            if not value.startswith(("http://", "https://")):
+                return value
             nxt = urllib.parse.urlsplit(value)
             host = base.hostname or ""
             netloc = f"[{host}]" if ":" in host else host
