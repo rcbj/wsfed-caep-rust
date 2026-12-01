@@ -276,7 +276,7 @@ The PEP's credential is the same in both modes: the certified key and the `remot
 
 Built with `local` (the Dockerfile does), the demo protects `GET /orders/<id>` with the PEP when `demo/wsfed.json` has a `pep` section: 401 without a sign-in, then the decision's `http_status()`: 200 on a Permit, and 403 on a Deny and on `Unavailable` (any PEP failure is a 403; the page says whether the PEP denied it or could not decide). A GET is `read` and any other method `write`. `GET /attribute-protected` is decided the same way on `Access::new("read", "attribute-protected", "attr1")`: the demo application's policy permits it when the person's directory attribute `attr1` is `abc123`, which the PEP asks iya-sts's PIP for (it is not in the assertion); 401, 200, or 403 with the page saying which. With a receiver running, both pages use `decide_session`, so a session an event ended is a Deny. Signed in, the top bar links Demo home, Attribute-protected and Order 42. `GET /live-status` carries the PEP's `status()` under `pep`.
 
-Its signed-in page has a **Policy enforcement** tab (`/?tab=pep`) showing what the PEP reports, refreshed every two seconds:
+Its signed-in page has three tabs, **Identity**, **CAEP & RISC events** (**Ask for a verification event**), and **Policy enforcement** (`/?tab=pep`). The policy tab shows what the PEP reports, refreshed every two seconds:
 
 - **Decisions:** how many, allowed, denied, unavailable, stopped by an obligation, and the mean and slowest time per decision (plus the Permit cache in `central` mode).
 - **Cached policy:** policies held, when the cached policy last changed, the last and the next scheduled pull, pulls (changed, failed), policy-change events, the catalogue claims sent, and the policy set's and catalogue's versions.
