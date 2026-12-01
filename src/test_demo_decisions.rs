@@ -23,13 +23,18 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::demo::App;
 use crate::pep::{Access, NAME_CLAIM};
+use crate::ssf::{ReceiverOptions, SignalsReceiver};
 use crate::test_authzen::{key_file, start_pdp, wait_for, Pdp};
 use crate::test_demo::{party, sign_in, text};
+use crate::test_ssf::Stub;
 use crate::test_support::{self as stub, AssertionOptions, REALM};
 
 const ATTR1: &str = "urn:sts:xacml:attribute:attr1";
@@ -205,5 +210,129 @@ fn signed_out_is_401_before_the_pep_is_asked() {
         assert_eq!(status, 401, "{method} {path}: {}", text(body));
     }
     assert_eq!(app.rp.pep().unwrap().status().decisions, before, "no decision without a sign-in");
+    app.rp.pep().unwrap().stop();
+}
+
+fn counts_of(body: &str) -> (i64, i64, i64) {
+    let cell = |label: &str| {
+        let needle = format!("<th>{label}</th><td>");
+        let at = body.find(&needle).unwrap_or_else(|| panic!("missing {needle} in {body}"));
+        let rest = &body[at + needle.len()..];
+        let end = rest.find("</td>").unwrap_or_else(|| panic!("missing </td> after {label}"));
+        rest[..end].trim().parse().unwrap_or_else(|_| panic!("not a count: {}", &rest[..end]))
+    };
+    (cell("Decisions"), cell("Allowed"), cell("Denied"))
+}
+
+fn page(app: &App, cookie: &HashMap<String, String>, method: &str, target: &str) -> (u16, String, Vec<(String, String)>) {
+    let (status, fields, body) = app.handle(method, target, cookie, b"");
+    (status, text(body), fields)
+}
+
+fn assert_counts(app: &App, cookie: &HashMap<String, String>, decisions: i64, allowed: i64, denied: i64) {
+    let (status, html, _) = page(app, cookie, "GET", "/?tab=pep");
+    assert_eq!(status, 200, "{html}");
+    assert_eq!(counts_of(&html), (decisions, allowed, denied), "policy tab Decisions/Allowed/Denied: {html}");
+    let (status, body, _) = page(app, cookie, "GET", "/pep-status", );
+    assert_eq!(status, 200, "{body}");
+    let status: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let d = &status["decisions"];
+    assert_eq!(
+        (d["total"].as_i64(), d["allowed"].as_i64(), d["denied"].as_i64()),
+        (Some(decisions), Some(allowed), Some(denied)),
+        "pep-status decisions.total/allowed/denied (denied is the refused count): {status}"
+    );
+}
+
+fn track(app: &App, receiver: &SignalsReceiver, cookie: &HashMap<String, String>) {
+    let sid = cookie["cookie"].trim_start_matches("sid=").rsplit_once('.').unwrap().0.to_string();
+    let login = app.sessions_handle().lock().unwrap().get(&sid).cloned().expect("the session");
+    receiver.track(&sid, &login, None);
+}
+
+/// The browser walk: signed out, the allowed user (tabs, one verification
+/// log row, then 3/2/1), then the denied user (attribute refused, order
+/// read still permitted, 6/3/3).
+#[test]
+fn demo_flow_matches_the_policy() {
+    let pdp = pdp();
+    *pdp.strict.lock().unwrap() = true;
+    let rp = party(json!({"pep": {
+        "name": "pep-wsfed-demo", "mode": "local", "assertionKey": key_file("demo-flow"), "pdpUrl": pdp.url,
+        "pollIntervalMs": 1000, "heartbeatIntervalMs": 60000,
+    }}));
+    wait_for(&rp, "registered and held the demo's policy", |s| s.registered && s.holds_policy);
+    let app = Arc::new(App::new(rp, None));
+    let tx = Stub::new();
+    let events_app = Arc::clone(&app);
+    let receiver = SignalsReceiver::new(&tx.url, Arc::new(|_, _| Ok(())), ReceiverOptions {
+        poll_interval_ms: 50,
+        add_subjects: false,
+        pep: app.rp.pep().cloned(),
+        ..ReceiverOptions::default()
+    }).expect("a receiver");
+    receiver.on("*", Arc::new(move |event| {
+        events_app.remember(event);
+        Ok(())
+    }));
+    receiver.start().unwrap_or_else(|err| panic!("the receiver did not start: {err}"));
+    *app.receiver.lock().unwrap() = Some(Arc::clone(&receiver));
+
+    for path in ["/attribute-protected", "/orders/42"] {
+        let (status, html, _) = page(&app, &HashMap::new(), "GET", path);
+        assert_eq!(status, 401, "{path}: {html}");
+        assert!(html.contains("<h1>Sign in first</h1>"), "{path}: {html}");
+    }
+
+    let allowed = signed_in(&app, "wsfed-demo-user", true);
+    track(&app, &receiver, &allowed);
+    let (status, home, _) = page(&app, &allowed, "GET", "/");
+    assert_eq!(status, 200, "{home}");
+    for part in ["role=\"tablist\"", ">Identity<", "CAEP &amp; RISC events", ">Policy enforcement<"] {
+        assert!(home.contains(part), "missing {part} in {home}");
+    }
+    let (status, events, _) = page(&app, &allowed, "GET", "/?tab=events");
+    assert_eq!(status, 200, "{events}");
+    assert!(events.contains("Ask for a verification event"), "{events}");
+    assert!(!events.contains("class=\"log-item\""), "a log row before verify: {events}");
+    assert_counts(&app, &allowed, 0, 0, 0);
+
+    let (status, _body, fields) = page(&app, &allowed, "POST", "/signals/verify");
+    assert_eq!(status, 303, "{fields:?}");
+    let location = fields.iter().find(|(k, _)| k == "location").map(|(_, v)| v.clone()).unwrap_or_default();
+    assert!(location.contains("verify=sent"), "{location}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut reported = page(&app, &allowed, "GET", "/?tab=events");
+    while Instant::now() < deadline && reported.1.matches("class=\"log-item\"").count() != 1 {
+        thread::sleep(Duration::from_millis(50));
+        reported = page(&app, &allowed, "GET", "/?tab=events");
+    }
+    assert_eq!(reported.0, 200, "{}", reported.1);
+    assert_eq!(reported.1.matches("class=\"log-item\"").count(), 1, "one verification log row (class log-item): {}", reported.1);
+    assert!(reported.1.contains("<strong>verification</strong>"), "the row names the verification event: {}", reported.1);
+
+    let (status, html, _) = page(&app, &allowed, "GET", "/attribute-protected");
+    assert_eq!(status, 200, "{html}");
+    assert!(html.contains("abc123"), "{html}");
+    let (status, html, _) = page(&app, &allowed, "GET", "/orders/42");
+    assert_eq!(status, 200, "{html}");
+    assert!(html.contains("Order 42") && html.contains("The PEP permitted <code>read</code>"), "{html}");
+    let (status, html, _) = page(&app, &allowed, "POST", "/orders/42");
+    assert_eq!(status, 403, "{html}");
+    assert!(html.contains("<h1>Not allowed</h1>"), "{html}");
+    assert_counts(&app, &allowed, 3, 2, 1);
+
+    let denied = signed_in(&app, "wsfed-demo-denied", true);
+    track(&app, &receiver, &denied);
+    let (status, home, _) = page(&app, &denied, "GET", "/");
+    assert_eq!(status, 200, "{home}");
+    assert!(home.contains(">Policy enforcement<"), "{home}");
+    assert_counts(&app, &denied, 3, 2, 1);
+    assert_eq!(page(&app, &denied, "GET", "/attribute-protected").0, 403);
+    assert_eq!(page(&app, &denied, "GET", "/orders/42").0, 200);
+    assert_eq!(page(&app, &denied, "POST", "/orders/42").0, 403);
+    assert_counts(&app, &denied, 6, 3, 3);
+
+    receiver.stop();
     app.rp.pep().unwrap().stop();
 }

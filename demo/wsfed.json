@@ -7,6 +7,8 @@
   "idpCa": "file:generated/idp-ca.pem",
   "ssf": {
     "transmitter": "https://localhost:8081",
-    "pollIntervalMs": 3000
+    "pollIntervalMs": 3000,
+    "clientCertificate": "file:generated/ssf-client.crt",
+    "clientKey": "file:generated/ssf-client.key"
   }
 }

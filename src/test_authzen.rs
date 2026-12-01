@@ -265,6 +265,11 @@ pub(crate) struct Pdp {
     /// `application` phase, where it enforces fine-grained authorization.
     pub(crate) fga_applications: Mutex<Vec<String>>,
     pub(crate) evaluations: AtomicUsize,
+    /// Token is DPoP; every other call needs `Authorization: DPoP` and a DPoP
+    /// header. Policies and the catalogue answer with an ETag (304 when it
+    /// matches). The PIP returns attr1 abc123 only when the body contains
+    /// `>wsfed-demo-user<`.
+    pub(crate) strict: Mutex<bool>,
 }
 
 pub(crate) fn start_pdp(table: &Value) -> &'static Pdp {
@@ -277,47 +282,84 @@ pub(crate) fn start_pdp(table: &Value) -> &'static Pdp {
         policies: Mutex::new((String::new(), Vec::new())),
         fga_applications: Mutex::new(Vec::new()),
         evaluations: AtomicUsize::new(0),
+        strict: Mutex::new(false),
     }));
     thread::spawn(move || {
         for mut request in server.incoming_requests() {
             let mut body = String::new();
             let _ = std::io::Read::read_to_string(request.as_reader(), &mut body);
             let path = request.url().split('?').next().unwrap_or("").to_string();
-            let (status, kind, answer) = pdp_answer(pdp, &path, &body);
-            let response = tiny_http::Response::from_string(answer)
+            let headers: Vec<(String, String)> = request.headers().iter().map(|header| (header.field.as_str().as_str().to_ascii_lowercase(), header.value.as_str().to_string())).collect();
+            let (status, kind, answer, etag) = pdp_answer(pdp, &path, &headers, &body);
+            let mut response = tiny_http::Response::from_string(answer)
                 .with_status_code(status)
                 .with_header(tiny_http::Header::from_bytes(&b"content-type"[..], kind.as_bytes()).unwrap());
+            if let Some(etag) = etag {
+                response = response.with_header(tiny_http::Header::from_bytes(&b"etag"[..], etag.as_bytes()).unwrap());
+            }
             let _ = request.respond(response);
         }
     });
     pdp
 }
 
-fn pdp_answer(pdp: &Pdp, path: &str, body: &str) -> (u16, &'static str, String) {
-    let ok = |value: Value| (200, "application/json", value.to_string());
+fn pdp_answer(pdp: &Pdp, path: &str, headers: &[(String, String)], body: &str) -> (u16, &'static str, String, Option<String>) {
+    let ok = |value: Value| (200, "application/json", value.to_string(), None);
+    let strict = *pdp.strict.lock().unwrap();
+    let header = |name: &str| headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str()).unwrap_or("");
+    let dpop = header("authorization").starts_with("DPoP ") && !header("dpop").is_empty();
+    if strict && path != "/oauth2/token" && !dpop {
+        return (401, "application/json", json!({"error": "invalid_token"}).to_string(), None);
+    }
+    let cached = |token: &str, body: String| -> (u16, &'static str, String, Option<String>) {
+        let etag = format!("\"{token}\"");
+        if strict && header("if-none-match") == etag {
+            return (304, "application/json", String::new(), Some(etag));
+        }
+        (200, "application/json", body, strict.then_some(etag))
+    };
     match path {
         "/oauth2/token" => ok(json!({"access_token": "pep-token", "token_type": "DPoP", "expires_in": 300})),
         // The service answers the PEP's entry DN, which `local` writes as
         // the caller fact.
-        "/xacml/pep/register" => (201, "application/json", json!({"registered": true, "identity": STUB_PEP_DN}).to_string()),
-        "/xacml/pep/heartbeat" => ok(json!({"acknowledged": true, "current": true})),
+        "/xacml/pep/register" => (201, "application/json", json!({"registered": true, "identity": STUB_PEP_DN}).to_string(), None),
+        "/xacml/pep/heartbeat" => {
+            if strict {
+                let token = pdp.policies.lock().unwrap().0.clone();
+                ok(json!({"acknowledged": true, "syncToken": token, "current": true, "action": ""}))
+            } else {
+                ok(json!({"acknowledged": true, "current": true}))
+            }
+        }
         "/xacml/pep/authzen-catalogue" => {
             let fga = pdp.fga_applications.lock().unwrap().clone();
-            ok(json!({"syncToken": format!("authzen-rows-{}", fga.len()), "rows": pdp.rows, "fgaApplications": fga, "settings": {"obligationsProfile": true}}))
+            let token = format!("authzen-rows-{}", fga.len());
+            cached(&token, json!({"syncToken": token, "rows": pdp.rows, "fgaApplications": fga, "settings": {"obligationsProfile": true}}).to_string())
         }
         "/xacml/pep/policies" => {
             let (token, policies) = pdp.policies.lock().unwrap().clone();
             let root = policies.iter().find(|p| p["isRoot"] == true).map(|p| p["name"].clone()).unwrap_or(Value::Null);
-            ok(json!({"syncToken": token, "root": root, "policies": policies, "withheld": [], "note": ""}))
+            cached(&token, json!({"syncToken": token, "root": root, "policies": policies, "withheld": [], "note": ""}).to_string())
         }
-        "/xacml/pip" => (200, "application/xml", pip_answer(&pdp.directory, body)),
+        "/xacml/pip" => {
+            let xml = if strict { pip_marked(body, ">wsfed-demo-user<") } else { pip_answer(&pdp.directory, body) };
+            (200, "application/xml", xml, None)
+        }
         "/admin-api/pep-audit" => ok(json!({"acknowledged": 0})),
         "/access/v1/evaluation" => {
             pdp.evaluations.fetch_add(1, Ordering::SeqCst);
-            (500, "application/json", json!({"error": "server_error"}).to_string())
+            (500, "application/json", json!({"error": "server_error"}).to_string(), None)
         }
-        _ => (404, "application/json", json!({"error": "not_found"}).to_string()),
+        _ => (404, "application/json", json!({"error": "not_found"}).to_string(), None),
     }
+}
+
+/// attr1 is abc123 only when `marker` occurs in the PIP body.
+fn pip_marked(query: &str, marker: &str) -> String {
+    let value = if query.contains(marker) { "abc123" } else { "not-abc123" };
+    format!(
+        "<PIPResponse xmlns=\"urn:sts:xacml:pip:1.0\"><Attributes xmlns=\"urn:oasis:names:tc:xacml:3.0:core:schema:wd-17\" Category=\"{ACCESS_SUBJECT}\"><Attribute AttributeId=\"urn:sts:xacml:attribute:attr1\" IncludeInResult=\"false\"><AttributeValue DataType=\"{XS_STRING}\">{value}</AttributeValue></Attribute></Attributes></PIPResponse>"
+    )
 }
 
 /// The text between `start` and `end` after `from`.

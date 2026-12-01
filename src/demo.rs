@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
-//! The WS-Federation demo: a signed-in page with three tabs (Session, CAEP &
+//! The WS-Federation demo: a signed-in page with three tabs (Identity, CAEP &
 //! RISC events, Policy enforcement), a user menu in the top bar, and, with
 //! the `pep` feature, two pages the embedded PEP decides (`/orders/<id>` and
 //! `/attribute-protected`). It mirrors oidc-caep-risc-rust's demo, adapted to
 //! WS-Federation: there is one security token (a SAML 2.0 assertion inside a
-//! WS-Trust response), no access or refresh token, and the Session tab shows
+//! WS-Trust response), no access or refresh token, and the Identity tab shows
 //! what the library verified in it. No token, assertion or key leaves this
 //! process: the page shows facts and SHA-256 fingerprints, never a value.
 
@@ -377,7 +377,7 @@ impl App {
         let body = format!(
             "<h1>Signed in as {}</h1><nav class=\"page-tabs\" role=\"tablist\" aria-label=\"Sections\">{}{}{}</nav><p id=\"signal-banner\" class=\"problem\" hidden></p><p id=\"signal-toast\" class=\"notice\" hidden></p><div role=\"tabpanel\" id=\"panel\" data-base=\"\" data-tab=\"{tab}\" data-last-id=\"{last_id}\">{content}</div><script src=\"/app.js\" defer></script><script src=\"/panes.js\" defer></script>",
             esc(&display_name(&who)),
-            tab_link("session", "/", "Session"),
+            tab_link("session", "/", "Identity"),
             tab_link("events", "/?tab=events", &format!("CAEP &amp; RISC events <span class=\"count\" id=\"signal-count\">{count}</span>")),
             tab_link("pep", "/?tab=pep", "Policy enforcement"),
         );

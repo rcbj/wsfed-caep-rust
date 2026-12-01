@@ -69,6 +69,8 @@ struct State {
     subject_calls: Vec<(String, Value)>,
     /// Milliseconds the configuration document waits before it answers.
     config_delay_ms: u64,
+    /// Signs a verification SET when `POST /ssf/verify` names a known stream.
+    key: RsaPrivateKey,
 }
 
 pub(crate) struct Stub {
@@ -144,6 +146,7 @@ impl Stub {
             subject_status: 0,
             subject_calls: Vec::new(),
             config_delay_ms: 0,
+            key: key.clone(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let state_for = state.clone();
@@ -275,8 +278,24 @@ fn answer(state: &Mutex<State>, url: &str, method: &str, path: &str, body: &[u8]
     if path == "/ssf/verify" && method == "POST" {
         let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
         let known = state.streams.iter().any(|item| item["stream_id"] == parsed["stream_id"]);
-        state.verifications.push(parsed);
-        return if known { (200, json!({})) } else { (404, json!({"err": "no such stream"})) };
+        state.verifications.push(parsed.clone());
+        if !known {
+            return (404, json!({"err": "no such stream"}));
+        }
+        let mut bytes = [0u8; 16];
+        for byte in &mut bytes { *byte = rand::random(); }
+        let jti = b64(&bytes);
+        let claim = parsed.get("state").cloned().unwrap_or(Value::Null);
+        let payload = json!({
+            "iss": url,
+            "aud": "my-app",
+            "jti": jti,
+            "iat": Utc::now().timestamp(),
+            "events": {events::event("verification"): {"state": claim}},
+        });
+        let token = sign_jws(&payload, &state.key, None);
+        state.queue.insert(jti, token);
+        return (200, json!({}));
     }
     if path.starts_with("/ssf/poll/") && state.poll_status != 0 {
         return (state.poll_status, json!({"err": "down"}));

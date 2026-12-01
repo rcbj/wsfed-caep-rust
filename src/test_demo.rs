@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
-//! The demo's pages (#40, after oidc-caep-risc-rust's demo): the Session
+//! The demo's pages (#40, after oidc-caep-risc-rust's demo): the Identity
 //! tab's panes drawn from a real sign-in (facts and fingerprints, never the
 //! token), the CAEP & RISC events tab and its API, the user menu and the
 //! name it shows, the top bar's links, every block a collapsible pane, the

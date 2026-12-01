@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
-//! The demo's Policy enforcement tab (#40): the tab bar beside Session, the
+//! The demo's Policy enforcement tab (#40): the tab bar beside Identity, the
 //! four collapsible panes drawn from the PEP's `Status` with stable ids, the
 //! escaping, the no-PEP notice, the durations, and `/pep-status(.html)`
 //! refused without a sign-in, and any PEP failure on `/orders/<id>` a 403.
@@ -75,7 +75,7 @@ fn the_status_needs_a_sign_in_and_the_page_has_three_tabs() {
     let (status, fields, page) = app.handle("GET", "/", &cookie, b"");
     let page = text(page);
     assert_eq!(status, 200);
-    assert!(page.contains("href=\"/\" aria-selected=\"true\" aria-current=\"page\">Session</a>"), "{page}");
+    assert!(page.contains("href=\"/\" aria-selected=\"true\" aria-current=\"page\">Identity</a>"), "{page}");
     assert!(page.contains("href=\"/?tab=pep\" aria-selected=\"false\">Policy enforcement</a>"));
     assert!(page.contains("href=\"/?tab=events\" aria-selected=\"false\">CAEP &amp; RISC events"));
     assert!(page.contains("<h1>Signed in as alice&lt;b&gt;</h1>"), "the NameID names them when no claim does, escaped: {page}");
