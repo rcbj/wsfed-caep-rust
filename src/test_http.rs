@@ -73,7 +73,7 @@ fn sign_in_cleanup_and_logout() {
     let (status, _, page) = app.handle("GET", "/", &header(&[("cookie", &format!("sid={sid}"))]), b"");
     assert_eq!(status, 200);
     let page = String::from_utf8_lossy(&page);
-    assert!(page.contains("Signed in as <strong>alice-1234</strong>"), "{page}");
+    assert!(page.contains("<h1>Signed in as alice-1234</h1>"), "{page}");
     assert!(page.contains(crate::test_support::IDP_ENTITY), "{page}");
     let (status, fields, _) = app.handle("GET", "/wsfed?wa=wsignoutcleanup1.0", &header(&[("cookie", &format!("sid={sid}"))]), b"");
     assert_eq!(status, 200);
@@ -113,7 +113,7 @@ fn signal(kind: &str, jti: &str, sessions: Vec<String>) -> SignalEvent {
 }
 
 #[test]
-fn live_status_records_events_and_session_revoked_ends_the_one_session() {
+fn live_status_records_events_and_session_revoked_ends_only_its_subjects_session() {
     let config = serde_json::json!({
         "realm": REALM,
         "replyUrl": REPLY,
@@ -144,9 +144,21 @@ fn live_status_records_events_and_session_revoked_ends_the_one_session() {
     let live = status(&app);
     assert_eq!(live["signedIn"], json!(true));
     assert_eq!(live["events"], json!([{"type": events::event("credential_change"), "jti": "jti-1"}]));
+    // A session-revoked the index matched to no session, naming nobody or
+    // somebody else, ends no session here (#42: it used to end them all).
     app.remember(&signal(events::event("session_revoked"), "jti-2", Vec::new()));
+    let mut other = signal(events::event("session_revoked"), "jti-3", Vec::new());
+    other.subject.insert("person".into(), "urn:uuid:bob".into());
+    app.remember(&other);
+    assert_eq!(status(&app)["signedIn"], json!(true), "not about alice");
+    // One naming alice (the person, as iya-sts's complex subject carries it)
+    // ends her session.
+    let mut hers = signal(events::event("session_revoked"), "jti-4", Vec::new());
+    hers.subject.insert("person".into(), "urn:uuid:alice".into());
+    app.remember(&hers);
     let live = status(&app);
     assert_eq!(live["signedIn"], json!(false));
     assert_eq!(live["subject"], json!(null));
     assert_eq!(live["events"][1], json!({"type": events::event("session_revoked"), "jti": "jti-2"}));
+    assert_eq!(live["events"][3], json!({"type": events::event("session_revoked"), "jti": "jti-4"}));
 }

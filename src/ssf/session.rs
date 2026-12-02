@@ -51,8 +51,32 @@ impl MemorySessionIndex {
         inner.sessions.insert(session.local_id.clone(), session);
     }
 
+    /// Whether `local_id` is tracked and not past its expiry.
+    pub fn contains(&self, local_id: &str) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.sessions.get(local_id).is_some_and(|session| session.expires_at.is_none_or(|expires| expires > Utc::now()))
+    }
+
     pub fn remove(&self, local_id: &str) {
         self.inner.lock().unwrap().sessions.remove(local_id);
+    }
+
+    /// What is tracked under `local_id`, when it is not past its expiry.
+    pub fn get(&self, local_id: &str) -> Option<Session> {
+        let inner = self.inner.lock().unwrap();
+        inner.sessions.get(local_id).filter(|session| session.expires_at.is_none_or(|expires| expires > Utc::now())).cloned()
+    }
+
+    /// The local sessions whose identity provider session is `idp_session`
+    /// and, when `person` is not empty, whose person is `person` (or
+    /// unknown): an event about one person's session never ends another's.
+    pub fn by_idp_session_of(&self, idp_session: &str, person: &str) -> Vec<String> {
+        self.find(|session| session.idp_session == idp_session && (person.is_empty() || session.person.is_empty() || session.person == person))
+    }
+
+    /// Removes `local_id` and answers what was tracked under it.
+    pub fn take(&self, local_id: &str) -> Option<Session> {
+        self.inner.lock().unwrap().sessions.remove(local_id)
     }
 
     fn find(&self, mut matches: impl FnMut(&Session) -> bool) -> Vec<String> {

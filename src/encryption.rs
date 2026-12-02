@@ -67,10 +67,10 @@ fn mgf_name(alg: &str) -> Option<&'static str> {
 
 fn decrypt_oaep(key: &RsaPrivateKey, name: &str, blob: &[u8]) -> std::result::Result<Vec<u8>, rsa::Error> {
     match name {
-        "sha256" => key.decrypt(Oaep::new::<Sha256>(), blob),
-        "sha384" => key.decrypt(Oaep::new::<Sha384>(), blob),
-        "sha512" => key.decrypt(Oaep::new::<Sha512>(), blob),
-        _ => key.decrypt(Oaep::new::<Sha1>(), blob),
+        "sha256" => key.decrypt(Oaep::<Sha256>::new(), blob),
+        "sha384" => key.decrypt(Oaep::<Sha384>::new(), blob),
+        "sha512" => key.decrypt(Oaep::<Sha512>::new(), blob),
+        _ => key.decrypt(Oaep::<Sha1>::new(), blob),
     }
 }
 
