@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 use crate::error::{fail, Result};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::{ClientConfig, RootCertStore};
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
-use ureq::rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use ureq::rustls::{ClientConfig, RootCertStore};
 
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 
@@ -27,32 +27,46 @@ pub struct HttpResult {
 /// transmitter (configuration, JWKS, stream and poll: the SETs and the bearer
 /// token). None of them may travel in the clear off this machine, so plain
 /// http is refused before any DNS lookup or connection unless the host is
-/// loopback. Redirects are not followed (`redirects(0)`), so the URL checked
-/// here is the only one ever dialled.
+/// loopback. Redirects are not followed (`max_redirects(0)`), so the URL
+/// checked here is the only one ever dialled. A 4xx or 5xx is the answer,
+/// with its body, the same as ureq 2's `Error::Status`.
 pub fn send(url: &str, method: &str, headers: &[(&str, &str)], body: Option<&str>, tls: Option<&TlsMaterial>, code: &str) -> Result<HttpResult> {
     refuse_unsafe_characters(url, code)?;
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err(fail(code, format!("{url} is not an http(s) URL")));
     }
     refuse_plain_http_off_loopback(url, code)?;
-    let mut builder = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).redirects(0);
+    let mut config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .max_redirects(0)
+        .http_status_as_error(false);
     if url.starts_with("https://") {
         if let Some(material) = tls {
             if material.ca.as_deref().is_some_and(|ca| !ca.is_empty()) || material.cert.as_deref().is_some_and(|cert| !cert.is_empty()) {
-                let connector = rustls_config(material).map_err(|err| fail(code, format!("{url}: {err}")))?;
-                builder = builder.tls_connector(Arc::new(Arc::new(connector)));
+                let tls_config = tls_config(material).map_err(|err| fail(code, format!("{url}: {err}")))?;
+                config = config.tls_config(tls_config);
             }
         }
     }
-    let agent = builder.build();
-    let mut request = agent.request(method, url);
+    let agent: ureq::Agent = config.build().into();
+    let mut builder = ureq::http::Request::builder().method(method).uri(url);
     for (name, value) in headers {
-        request = request.set(*name, *value);
+        builder = builder.header(*name, *value);
     }
-    let response = if let Some(body) = body { request.send_string(body) } else { request.call() };
+    let response = if let Some(body) = body {
+        match builder.body(body.to_string()) {
+            Ok(request) => agent.run(request),
+            Err(err) => return Err(fail(code, format!("{url}: {err}"))),
+        }
+    } else {
+        match builder.body(()) {
+            Ok(request) => agent.run(request),
+            Err(err) => return Err(fail(code, format!("{url}: {err}"))),
+        }
+    };
     let response = match response {
         Ok(response) => response,
-        Err(ureq::Error::Status(_status, response)) => response,
+        Err(ureq::Error::Timeout(_)) => return Err(fail(code, format!("{url} did not answer within 15 s"))),
         Err(err) => {
             let text = err.to_string();
             if text.to_ascii_lowercase().contains("timed out") || text.to_ascii_lowercase().contains("timeout") {
@@ -61,9 +75,9 @@ pub fn send(url: &str, method: &str, headers: &[(&str, &str)], body: Option<&str
             return Err(fail(code, format!("{url}: {text}")));
         }
     };
-    let status = response.status();
-    let content_type = response.header("content-type").unwrap_or("").to_string();
-    let mut reader = response.into_reader().take(MAX_BYTES as u64 + 1);
+    let status = response.status().as_u16();
+    let content_type = response.headers().get("content-type").and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
+    let mut reader = response.into_body().into_reader().take(MAX_BYTES as u64 + 1);
     let mut raw = Vec::new();
     reader.read_to_end(&mut raw).map_err(|err| fail(code, format!("{url}: {err}")))?;
     if raw.len() > MAX_BYTES {
@@ -124,25 +138,35 @@ fn pem_ders(pem_text: &str) -> std::result::Result<Vec<CertificateDer<'static>>,
     Ok(out)
 }
 
-fn rustls_config(material: &TlsMaterial) -> std::result::Result<ClientConfig, String> {
-    let mut roots = RootCertStore::empty();
+/// Custom CA replaces the Mozilla roots. A client certificate is sent only
+/// when both the chain and the key are present. Either one empty leaves the
+/// default roots and no client identity, which is what an empty connector was.
+fn tls_config(material: &TlsMaterial) -> std::result::Result<ureq::tls::TlsConfig, String> {
+    let mut builder = ureq::tls::TlsConfig::builder();
     if let Some(ca) = material.ca.as_deref() {
         if !ca.is_empty() {
-            for der in pem_ders(ca)? { roots.add(der).map_err(|err| err.to_string())?; }
+            let certs = ureq_certs(&pem_ders(ca)?);
+            builder = builder.root_certs(ureq::tls::RootCerts::Specific(Arc::new(certs)));
         }
     }
-    if roots.is_empty() {
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    }
-    let builder = ClientConfig::builder().with_root_certificates(roots);
     if let (Some(cert), Some(key)) = (material.cert.as_deref(), material.key.as_deref()) {
         if !cert.is_empty() && !key.is_empty() {
-            let certs = pem_ders(cert)?;
-            let key_der = private_key(key)?;
-            return builder.with_client_auth_cert(certs, key_der).map_err(|err| err.to_string());
+            let certs = ureq_certs(&pem_ders(cert)?);
+            let key = ureq_key(key)?;
+            builder = builder.client_cert(Some(ureq::tls::ClientCert::new_with_certs(&certs, key)));
         }
     }
-    Ok(builder.with_no_client_auth())
+    Ok(builder.build())
+}
+
+fn ureq_certs(ders: &[CertificateDer<'static>]) -> Vec<ureq::tls::Certificate<'static>> {
+    ders.iter().map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned()).collect()
+}
+
+fn ureq_key(pem_text: &str) -> std::result::Result<ureq::tls::PrivateKey<'static>, String> {
+    // KeyKind is not exported, so the PEM parser is the public door. It
+    // accepts PKCS#8, PKCS#1 and SEC1, the same three private_key() does.
+    ureq::tls::PrivateKey::from_pem(pem_text.as_bytes()).map_err(|_| "the client key cannot be read".to_string())
 }
 
 fn private_key(pem_text: &str) -> std::result::Result<PrivateKeyDer<'static>, String> {
