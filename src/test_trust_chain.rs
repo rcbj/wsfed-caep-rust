@@ -16,8 +16,8 @@ use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 
-use ureq::rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use ureq::rustls::{ServerConfig, ServerConnection, StreamOwned};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
 use super::test_support::{self as stub, MetaOptions};
 use crate::relying_party::RelyingParty;
