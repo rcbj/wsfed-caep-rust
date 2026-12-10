@@ -66,8 +66,8 @@ PEP_MODES = ("central", "local")
 # ssf.clientCertificate and ssf.clientKey.
 SSF_CLIENT_KEY = "generated/ssf-client.key"
 SSF_CLIENT_CERT = "generated/ssf-client.crt"
-SSF_CLIENT_LABEL = "wsfed demo SSF receiver"
-PEP_NAME = "pep-wsfed-demo"
+SSF_CLIENT_LABEL = "wsfed-caep-rust demo SSF receiver"
+PEP_NAME = "pep-wsfed-caep-rust-demo"
 PEP_KEY = "generated/pep-key.pem"
 PEP_KEY_IN_SECTION = "file:generated/pep-key.pem"
 PEP_GROUP = "remote-peps"
@@ -139,7 +139,7 @@ def usage() -> str:
                   their paths (default: unset; $PUBLIC_URL). Without it, a loopback realm and
                   reply URL follow the running demo's PORT, then $PORT. Any other host is left
                   as written.
-  --test-user     The test user to create (default: wsfed-demo-user). Its password is
+  --test-user     The test user to create (default: wsfed-caep-rust-demo-user). Its password is
                   $WSFED_DEMO_USER_PASSWORD, or one is generated and written to
                   generated/<user>.password beside the configuration (mode 0600); only the
                   path is printed.
@@ -152,7 +152,7 @@ def usage() -> str:
                   configuration. Run it again with the other mode to switch; the account and
                   the key are kept, and the script's own policy (OWN_POLICY_IDS) is written
                   again with the current rules (any other policy is left alone).
-  --pep-name      The PEP's service account (default: pep-wsfed-demo).
+  --pep-name      The PEP's service account (default: pep-wsfed-caep-rust-demo).
   --dry-run       Print what would be done, and send nothing.
 
 The management API secret is ADMIN_API_CLIENT_SECRET or STS_ADMIN_API_CLIENT_SECRET."""
@@ -217,7 +217,7 @@ def parse_args(argv: list[str], env: dict | None = None) -> dict:
         "idp": (env.get("IYA_STS_URL") or "https://localhost:8081").rstrip("/"),
         "public_url": (env.get("PUBLIC_URL") or "http://localhost:3000").rstrip("/"),
         "public_url_given": bool(env.get("PUBLIC_URL")),
-        "test_user": "wsfed-demo-user",
+        "test_user": "wsfed-caep-rust-demo-user",
         "dry_run": False,
         "help": False,
         "pep": "",

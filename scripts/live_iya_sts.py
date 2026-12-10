@@ -44,7 +44,7 @@ then the application's own policy is rewritten to deny read, and within
 PEP_FLIP_TIMEOUT seconds (30) the GET must be 403 with pep-policies-changed
 received (the fallback poll stays at 300 s, so `via` is `event`).
 
-With --pep a second test user, wsfed-demo-user-denied, is created after the
+With --pep a second test user, wsfed-caep-rust-demo-user-denied, is created after the
 install script (which defines attr1 and gives the first user attr1=abc123) with
 attr1=not-abc123. In each mode GET /attribute-protected must be 200 for the
 first user and 403 (a Deny) for the denied one, who still reads /orders/42.
@@ -95,7 +95,7 @@ PROFILE = {
     "configure": ["python3", "scripts/configure_iya_sts.py"],
     "config_file": "demo/wsfed.json",
     "password_env": "WSFED_DEMO_USER_PASSWORD",
-    "test_user": "wsfed-demo-user",
+    "test_user": "wsfed-caep-rust-demo-user",
 }
 
 

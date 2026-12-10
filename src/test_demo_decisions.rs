@@ -68,7 +68,7 @@ fn pdp() -> &'static Pdp {
 fn demo(tag: &str) -> (App, &'static Pdp) {
     let pdp = pdp();
     let rp = party(json!({"pep": {
-        "name": "pep-wsfed-demo", "mode": "local", "assertionKey": key_file(&format!("demo-{tag}")), "pdpUrl": pdp.url,
+        "name": "pep-wsfed-caep-rust-demo", "mode": "local", "assertionKey": key_file(&format!("demo-{tag}")), "pdpUrl": pdp.url,
         "pollIntervalMs": 1000, "heartbeatIntervalMs": 60000,
     }}));
     wait_for(&rp, "registered and held the demo's policy", |s| s.registered && s.holds_policy);
@@ -258,7 +258,7 @@ fn demo_flow_matches_the_policy() {
     let pdp = pdp();
     *pdp.strict.lock().unwrap() = true;
     let rp = party(json!({"pep": {
-        "name": "pep-wsfed-demo", "mode": "local", "assertionKey": key_file("demo-flow"), "pdpUrl": pdp.url,
+        "name": "pep-wsfed-caep-rust-demo", "mode": "local", "assertionKey": key_file("demo-flow"), "pdpUrl": pdp.url,
         "pollIntervalMs": 1000, "heartbeatIntervalMs": 60000,
     }}));
     wait_for(&rp, "registered and held the demo's policy", |s| s.registered && s.holds_policy);
@@ -284,7 +284,7 @@ fn demo_flow_matches_the_policy() {
         assert!(html.contains("<h1>Sign in first</h1>"), "{path}: {html}");
     }
 
-    let allowed = signed_in(&app, "wsfed-demo-user", true);
+    let allowed = signed_in(&app, "wsfed-caep-rust-demo-user", true);
     track(&app, &receiver, &allowed);
     let (status, home, _) = page(&app, &allowed, "GET", "/");
     assert_eq!(status, 200, "{home}");
