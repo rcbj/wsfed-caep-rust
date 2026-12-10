@@ -268,7 +268,7 @@ pub(crate) struct Pdp {
     /// Token is DPoP; every other call needs `Authorization: DPoP` and a DPoP
     /// header. Policies and the catalogue answer with an ETag (304 when it
     /// matches). The PIP returns attr1 abc123 only when the body contains
-    /// `>wsfed-demo-user<`.
+    /// `>wsfed-caep-rust-demo-user<`.
     pub(crate) strict: Mutex<bool>,
 }
 
@@ -342,7 +342,7 @@ fn pdp_answer(pdp: &Pdp, path: &str, headers: &[(String, String)], body: &str) -
             cached(&token, json!({"syncToken": token, "root": root, "policies": policies, "withheld": [], "note": ""}).to_string())
         }
         "/xacml/pip" => {
-            let xml = if strict { pip_marked(body, ">wsfed-demo-user<") } else { pip_answer(&pdp.directory, body) };
+            let xml = if strict { pip_marked(body, ">wsfed-caep-rust-demo-user<") } else { pip_answer(&pdp.directory, body) };
             (200, "application/xml", xml, None)
         }
         "/admin-api/pep-audit" => ok(json!({"acknowledged": 0})),

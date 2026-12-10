@@ -450,7 +450,7 @@ fn ec_identity(dir: &Path) -> (String, String) {
         assert!(out.status.success(), "openssl {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     };
     run(&["genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "ssf-client.key"]);
-    run(&["req", "-new", "-x509", "-key", "ssf-client.key", "-subj", "/CN=wsfed demo SSF receiver", "-days", "2", "-out", "ssf-client.crt"]);
+    run(&["req", "-new", "-x509", "-key", "ssf-client.key", "-subj", "/CN=wsfed-caep-rust demo SSF receiver", "-days", "2", "-out", "ssf-client.crt"]);
     (std::fs::read_to_string(dir.join("ssf-client.crt")).unwrap(), std::fs::read_to_string(dir.join("ssf-client.key")).unwrap())
 }
 

@@ -198,7 +198,7 @@ def openssl(*args, **kw):
 openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "ca.key")
 openssl("req", "-new", "-x509", "-key", "ca.key", "-subj", "/CN=Realm TLS Client Issuing CA", "-days", "2", "-out", "ca.pem")
 openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "leaf.key")
-openssl("req", "-new", "-key", "leaf.key", "-subj", "/CN=wsfed demo SSF receiver", "-out", "leaf.csr")
+openssl("req", "-new", "-key", "leaf.key", "-subj", "/CN=wsfed-caep-rust demo SSF receiver", "-out", "leaf.csr")
 openssl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "0x0A1B", "-days", "2", "-out", "leaf.pem")
 leaf, ca = open(os.path.join(work, "leaf.pem")).read(), open(os.path.join(work, "ca.pem")).read()
 
