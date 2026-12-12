@@ -72,28 +72,52 @@ The section is off unless present, and a build without the feature refuses it; a
 
 ## Signature algorithms
 
-**XML signatures on security tokens** (`signature::verify_signed`, which `token::validate_token` runs). The signing key is the certificate from the identity provider's metadata or the configuration. A KeyInfo certificate is never trusted on its own. The accepted SignatureMethods are `xmlsigalg::XML_METHODS`:
+`src/sigalg.rs` (JWS) and `src/xmlsigalg.rs` (XML Signature) verify every signature iya-sts can put on what this relying party receives. The algorithm comes from the library's own list and must fit the key; it is never taken on trust from the token. Security Event Tokens go through `ssf::verify_compact_jws`, which accepts `ssf::JWS_ALGORITHMS`. The SAML 2.0 assertion in a WS-Trust response (RSTR) goes through `signature::verify_signed`, which `token::validate_token` runs and which accepts `xmlsigalg::XML_METHODS` by exact URI against the identity provider's certificates from its metadata or the configuration. A KeyInfo certificate is never trusted on its own. In WS-Federation the assertion's signature is the only one, so an unsigned assertion is refused; a SAML 1.1 assertion is refused.
 
-| Method | URI | Signing certificate |
-|---|---|---|
-| rsa-sha256, rsa-sha384, rsa-sha512 | `http://www.w3.org/2001/04/xmldsig-more#rsa-sha256` (`-sha384`, `-sha512`) | RSA, 2048 bits or more |
-| ecdsa-sha256, ecdsa-sha384 | `http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256` (`-sha384`) | EC P-256, P-384 or P-521. The SignatureValue is raw `r \|\| s`; DER is accepted too |
-| ml-dsa-44, ml-dsa-65, ml-dsa-87 | `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44` (`-65`, `-87`) | ML-DSA of the same parameter set (RFC 9881). Pure ML-DSA, empty context |
-| slh-dsa-sha2-128s | `http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-128s` | SLH-DSA-SHA2-128s (RFC 9909). Pure, empty context |
+| Algorithm | Kind | Verified on | Notes |
+|---|---|---|---|
+| `RS256` | JWS, RSASSA-PKCS1-v1_5 SHA-256 | Security Event Tokens | `RSA` key, 2048 bits or more |
+| `RS384` | JWS, RSASSA-PKCS1-v1_5 SHA-384 | Security Event Tokens | `RSA` key, 2048 bits or more |
+| `RS512` | JWS, RSASSA-PKCS1-v1_5 SHA-512 | Security Event Tokens | `RSA` key, 2048 bits or more |
+| `PS256` | JWS, RSASSA-PSS SHA-256 | Security Event Tokens | `RSA` key, 2048 bits or more |
+| `PS384` | JWS, RSASSA-PSS SHA-384 | Security Event Tokens | `RSA` key, 2048 bits or more |
+| `PS512` | JWS, RSASSA-PSS SHA-512 | Security Event Tokens | `RSA` key, 2048 bits or more |
+| `ES256` | JWS, ECDSA | Security Event Tokens | `EC` key on `P-256`; signature fixed-width `r \|\| s` |
+| `ES384` | JWS, ECDSA | Security Event Tokens | `EC` key on `P-384`; fixed-width `r \|\| s` |
+| `ES512` | JWS, ECDSA | Security Event Tokens | `EC` key on `P-521`; fixed-width `r \|\| s` |
+| `ES256K` | JWS, ECDSA (RFC 8812) | Security Event Tokens | `EC` key on `secp256k1`; a high `s` is accepted |
+| `EdDSA` | JWS, EdDSA (RFC 8037) | Security Event Tokens | `OKP` key; Ed25519 or Ed448, the key's `crv` decides |
+| `Ed25519` | JWS, EdDSA | Security Event Tokens | `OKP` key with `crv` `Ed25519` only |
+| `ML-DSA-44` | JWS, ML-DSA (FIPS 204, RFC 9964) | Security Event Tokens | `AKP` key whose `alg` is `ML-DSA-44`; pure, empty context |
+| `ML-DSA-65` | JWS, ML-DSA | Security Event Tokens | `AKP` key, `alg` `ML-DSA-65` |
+| `ML-DSA-87` | JWS, ML-DSA | Security Event Tokens | `AKP` key, `alg` `ML-DSA-87` |
+| `SLH-DSA-SHA2-128s` | JWS, SLH-DSA (FIPS 205) | Security Event Tokens | `AKP` key, `alg` `SLH-DSA-SHA2-128s`; pure, empty context |
+| `SLH-DSA-SHAKE-128s` | JWS, SLH-DSA | Security Event Tokens | `AKP` key, `alg` `SLH-DSA-SHAKE-128s` |
+| `ML-DSA-44-ES256` | JWS, composite ML-DSA | Security Event Tokens | ML-DSA-44 + ECDSA P-256 |
+| `ML-DSA-65-ES256` | JWS, composite ML-DSA | Security Event Tokens | ML-DSA-65 + ECDSA P-256 |
+| `ML-DSA-65-ES384` | JWS, composite ML-DSA | Security Event Tokens | ML-DSA-65 + ECDSA P-384 (-07 only) |
+| `ML-DSA-87-ES384` | JWS, composite ML-DSA | Security Event Tokens | ML-DSA-87 + ECDSA P-384 |
+| `ML-DSA-44-Ed25519` | JWS, composite ML-DSA | Security Event Tokens | ML-DSA-44 + Ed25519 |
+| `ML-DSA-65-Ed25519` | JWS, composite ML-DSA | Security Event Tokens | ML-DSA-65 + Ed25519 (-03 name) |
+| `ML-DSA-87-Ed448` | JWS, composite ML-DSA | Security Event Tokens | ML-DSA-87 + Ed448, SHAKE256 pre-hash of 64 octets (-03 name) |
+| `http://www.w3.org/2001/04/xmldsig-more#rsa-sha256` | XML Signature, RSA (RFC 9231) | WS-Federation token (SAML 2.0 assertion) | RSA certificate, 2048 bits or more |
+| `http://www.w3.org/2001/04/xmldsig-more#rsa-sha384` | XML Signature, RSA | WS-Federation token (SAML 2.0 assertion) | as rsa-sha256 |
+| `http://www.w3.org/2001/04/xmldsig-more#rsa-sha512` | XML Signature, RSA | WS-Federation token (SAML 2.0 assertion) | as rsa-sha256 |
+| `http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256` | XML Signature, ECDSA (RFC 9231) | WS-Federation token (SAML 2.0 assertion) | EC certificate on P-256, P-384 or P-521; SignatureValue raw `r \|\| s`, DER also accepted |
+| `http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384` | XML Signature, ECDSA | WS-Federation token (SAML 2.0 assertion) | as ecdsa-sha256 |
+| `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44` | XML Signature, ML-DSA | WS-Federation token (SAML 2.0 assertion) | ML-DSA-44 certificate (RFC 9881); pure, empty context |
+| `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-65` | XML Signature, ML-DSA | WS-Federation token (SAML 2.0 assertion) | ML-DSA-65 certificate |
+| `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-87` | XML Signature, ML-DSA | WS-Federation token (SAML 2.0 assertion) | ML-DSA-87 certificate |
+| `http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-128s` | XML Signature, SLH-DSA | WS-Federation token (SAML 2.0 assertion) | SLH-DSA-SHA2-128s certificate (RFC 9909); pure, empty context |
 
-The post-quantum URIs come from an Internet-Draft (draft-eastlake-rfc9231bis-xmlsec-uris-11) and may change. SHA-1 is refused. The digest is SHA-256, SHA-384 or SHA-512, as DigestMethod names. With no canonicalization Transform, the reference is canonicalized with inclusive Canonical XML 1.0, as XMLDSig requires. iya-sts's ECDSA signatures list no canonicalization Transform. An ECDSA-signed assertion inside a WS-Trust response therefore picks up the response's namespace declarations, and its digest does not match. This is a defect on iya-sts's side (sig-interop-vectors SPEC.md, section 4, finding 1). Until iya-sts lists exclusive c14n, use an RSA or ML-DSA signing method for WS-Federation.
-
-**Security Event Tokens** (`ssf::verify_compact_jws`, `ssf::JWS_ALGORITHMS`):
-
-- **RSA:** `RS256`, `RS384`, `RS512` and `PS256`, `PS384`, `PS512`.
-- **ECDSA:** `ES256`, `ES384`, `ES512` and `ES256K` (secp256k1), as fixed-width `r || s`.
-- **EdDSA** on Ed25519 and Ed448 (the key's `crv` decides), and `Ed25519` as an `alg`.
-- **ML-DSA:** `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`. **SLH-DSA:** `SLH-DSA-SHA2-128s`, `SLH-DSA-SHAKE-128s`.
-- **Composite ML-DSA:** `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`, `ML-DSA-44-Ed25519`, `ML-DSA-65-Ed25519` and `ML-DSA-87-Ed448`. Both halves must verify, and the draft -07 and draft -03 encodings are both accepted.
-
-Before this, the SET verifier checked RSA only, although it listed ES256, ES384, ES512 and EdDSA. HMAC and `none` are refused.
-
-The suite checks both lists with iya-sts's interoperability vectors (`src/tests/sig_interop/`, `src/test_sig_interop.rs`). Every valid vector must verify and every altered one, or one with the wrong certificate, must fail. Each listed method and algorithm must also have a vector that verifies. The RustCrypto crates do the cryptography: `rsa`, `p256`, `p384`, `p521`, `k256`, `ed25519-dalek`, `ed448-goldilocks`, `ml-dsa` and `slh-dsa`.
+- **Certificates.** The identity provider's metadata or configured certificate may carry RSA, EC P-256/P-384/P-521, ML-DSA-44/65/87 (`2.16.840.1.101.3.4.3.17`-`.19`) or SLH-DSA (`2.16.840.1.101.3.4.3.20`, and SHAKE-128s `.26`) keys; any other key is refused when the certificate is loaded. The method must match the key's type and, for ML-DSA and SLH-DSA, its parameter set. An RSA key under 2048 bits never verifies. An SLH-DSA-SHAKE-128s certificate is read, but no XML method uses it, so it verifies nothing.
+- **Composites.** draft-ietf-jose-pq-composite-sigs-07 and -03 encodings are both accepted (the ECDSA half's key as `0x04 || x || y` or `x || y`, its signature DER or fixed-width), and both halves must verify. `ML-DSA-65-Ed25519` and `ML-DSA-87-Ed448` are -03 names that -07 dropped. `ML-DSA-44`/`-65`/`-87` are registered (RFC 9964), as are `ES256K` (RFC 8812) and `EdDSA` (RFC 8037); the `SLH-DSA-*` JWS names and every composite name are draft names. The post-quantum XML URIs come from an individual Internet-Draft (draft-eastlake-rfc9231bis-xmlsec-uris-11) and may change.
+- **Keys.** A Security Event Token's key comes from the transmitter's JWKS, by `kid` when the header has one. Its `kty` must fit the algorithm, an `EC` key must be on the algorithm's curve, an `OKP` key's `crv` must be one the algorithm allows, and an `AKP` key's `alg` must equal the token's. A key whose own `alg` names another algorithm, or whose `use` is not `sig`, is skipped. RSA under 2048 bits is refused.
+- **Refused.** A token with no `alg`, `none`, `HS256`/`HS384`/`HS512`, `Ed448`, `ESP256`/`ESP384`/`ESP512` and any other name not in the table; a `crit` header; any XML SignatureMethod not in the table, SHA-1 included. The XML digest must be SHA-256, SHA-384 or SHA-512.
+- **Canonicalization.** A Reference that lists no canonicalization Transform (none at all, or only `enveloped-signature`) is serialized with inclusive Canonical XML 1.0, as XML Signature section 4.4.3.2 requires. Exclusive C14N and inclusive C14N 1.0, with or without comments, are accepted.
+- **iya-sts ECDSA assertions (rcbj/iya-sts#2692).** Until that defect is fixed, an ECDSA-signed assertion from iya-sts fails its digest once it is nested, because iya-sts omits the exclusive-c14n Transform and the nested assertion picks up the RSTR's namespace declarations under inclusive C14N. In WS-Federation the assertion is always nested in the RSTR, so an iya-sts token signed with `#ecdsa-sha256` or `#ecdsa-sha384` does not verify here; use an RSA or post-quantum method for the realm until then. (An encrypted assertion is checked after decryption as a document of its own; no vector covers that case.) This library follows XML Signature and does not work around it.
+- **Runtime.** RustCrypto crates do the cryptography (all MIT OR Apache-2.0 unless noted): `rsa` 0.10, `p256`/`p384`/`p521`/`k256` 0.14, `ed25519-dalek` 3 (BSD-3-Clause), `ed448-goldilocks` pinned `=0.14.0-pre.15` (a pre-release, but the only Ed448 crate for `signature` 3), `ml-dsa` 0.1.3, `slh-dsa` 0.2.0, `sha2` 0.11, `shake` 0.1 and `signature` 3; `x509-parser` 0.18 reads certificates and `ua-cryptography-xml-c14n` (MIT) canonicalizes. Those crates need Rust 1.88 or later; the crate declares no `rust-version`, and CI builds with the current stable `rust:1-bookworm` image.
+- **Interop.** `src/test_sig_interop.rs` runs the vectors made by iya-sts's own signer (`src/tests/sig_interop/`) through `ssf::verify_compact_jws`, `signature::verify_signed` and `token::validate_token`: every valid vector verifies and every altered one, or one with the wrong certificate, fails. `every_listed_jws_algorithm_has_a_vector_that_verifies` and `every_listed_xml_method_has_a_vector_that_verifies` fail if an allowed algorithm has no passing vector.
 
 ## Thread safety
 
@@ -128,7 +152,7 @@ It provisions the application, two PEPs (`central` and `local`), the catalogue a
 
 `cargo test` covers the stub IdP (a signed SAML assertion the library accepts), replay, metadata, the self-signed certificate, the SSF poll receiver, the setup script's signals behavior and its attr1 and policy half, the embedded PEP against a stub PDP, and the demo handler (its tabs, menu and PEP pages, through a real sign-in). No live iya-sts.
 
-**The demo's protected pages with real decisions.** `src/test_demo_decisions.rs` signs people in through the demo's own routes with a `local` PEP that holds the demo application's own policy, as iya-sts compiles the install script's ALFA (`src/test_demo_policy.json`, rewritten by `python3 scripts/live_authzen.py --compile`; a test fails when it no longer matches `orders_policy()`), against a stub PDP whose PIP answers `attr1` per person. A person with `attr1=abc123` gets 200 on `GET /attribute-protected` and `GET /orders/42`; `attr1=not-abc123`, or none, gets 403 on `/attribute-protected` (and still reads the order); `POST /orders/42` is 403; a sign-in without an `acr` gets 403 on the order; signed out is 401 with no decision asked. Every status is also checked against `Decision::http_status()` for the same session. XML signatures use exclusive canonicalization from `ua-cryptography-xml-c14n` and an RSA-SHA256 check in this crate. rsa-sha256 is `http://www.w3.org/2001/04/xmldsig-more#rsa-sha256`. Status success is `urn:oasis:names:tc:SAML:2.0:status:Success`. Bearer confirmation is `urn:oasis:names:tc:SAML:2.0:cm:bearer`. This tree does not wrap another WS-Federation relying party and does not need libxml2.
+**The demo's protected pages with real decisions.** `src/test_demo_decisions.rs` signs people in through the demo's own routes with a `local` PEP that holds the demo application's own policy, as iya-sts compiles the install script's ALFA (`src/test_demo_policy.json`, rewritten by `python3 scripts/live_authzen.py --compile`; a test fails when it no longer matches `orders_policy()`), against a stub PDP whose PIP answers `attr1` per person. A person with `attr1=abc123` gets 200 on `GET /attribute-protected` and `GET /orders/42`; `attr1=not-abc123`, or none, gets 403 on `/attribute-protected` (and still reads the order); `POST /orders/42` is 403; a sign-in without an `acr` gets 403 on the order; signed out is 401 with no decision asked. Every status is also checked against `Decision::http_status()` for the same session. Canonicalization comes from `ua-cryptography-xml-c14n`; the signature methods this crate verifies are under [Signature algorithms](#signature-algorithms). Status success is `urn:oasis:names:tc:SAML:2.0:status:Success`. Bearer confirmation is `urn:oasis:names:tc:SAML:2.0:cm:bearer`. This tree does not wrap another WS-Federation relying party and does not need libxml2.
 
 ## Live sign-in
 
