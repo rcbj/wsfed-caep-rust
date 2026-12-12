@@ -70,6 +70,31 @@ match decision {
 
 The section is off unless present, and a build without the feature refuses it; a section without `mode` is `local`, so a `pep`-only build must say `"mode": "central"`. The PEP's key must be its own, and only the claims the realm's AuthZEN catalogue declares are sent. Every PEP failure (no policy yet, iya-sts unreachable, an engine fault, a panic while deciding) is `Unavailable`, which `http_status()` answers 403 like a Deny; in `central` mode a failed evaluation or heartbeat also empties the Permit cache. A `SignalsReceiver` given the PEP (`ReceiverOptions::pep`) asks its stream for `pep-policies-changed` and tells the PEP whether the stream is up (`requested`/`excluded`) or `down`, so a `local` PEP polls while it cannot hear the event. The demo protects `GET /orders/<id>` and `GET /attribute-protected` with the PEP.
 
+## Signature algorithms
+
+**XML signatures on security tokens** (`signature::verify_signed`, which `token::validate_token` runs). The signing key is the certificate from the identity provider's metadata or the configuration. A KeyInfo certificate is never trusted on its own. The accepted SignatureMethods are `xmlsigalg::XML_METHODS`:
+
+| Method | URI | Signing certificate |
+|---|---|---|
+| rsa-sha256, rsa-sha384, rsa-sha512 | `http://www.w3.org/2001/04/xmldsig-more#rsa-sha256` (`-sha384`, `-sha512`) | RSA, 2048 bits or more |
+| ecdsa-sha256, ecdsa-sha384 | `http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256` (`-sha384`) | EC P-256, P-384 or P-521. The SignatureValue is raw `r \|\| s`; DER is accepted too |
+| ml-dsa-44, ml-dsa-65, ml-dsa-87 | `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44` (`-65`, `-87`) | ML-DSA of the same parameter set (RFC 9881). Pure ML-DSA, empty context |
+| slh-dsa-sha2-128s | `http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-128s` | SLH-DSA-SHA2-128s (RFC 9909). Pure, empty context |
+
+The post-quantum URIs come from an Internet-Draft (draft-eastlake-rfc9231bis-xmlsec-uris-11) and may change. SHA-1 is refused. The digest is SHA-256, SHA-384 or SHA-512, as DigestMethod names. With no canonicalization Transform, the reference is canonicalized with inclusive Canonical XML 1.0, as XMLDSig requires. iya-sts's ECDSA signatures list no canonicalization Transform. An ECDSA-signed assertion inside a WS-Trust response therefore picks up the response's namespace declarations, and its digest does not match. This is a defect on iya-sts's side (sig-interop-vectors SPEC.md, section 4, finding 1). Until iya-sts lists exclusive c14n, use an RSA or ML-DSA signing method for WS-Federation.
+
+**Security Event Tokens** (`ssf::verify_compact_jws`, `ssf::JWS_ALGORITHMS`):
+
+- **RSA:** `RS256`, `RS384`, `RS512` and `PS256`, `PS384`, `PS512`.
+- **ECDSA:** `ES256`, `ES384`, `ES512` and `ES256K` (secp256k1), as fixed-width `r || s`.
+- **EdDSA** on Ed25519 and Ed448 (the key's `crv` decides), and `Ed25519` as an `alg`.
+- **ML-DSA:** `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`. **SLH-DSA:** `SLH-DSA-SHA2-128s`, `SLH-DSA-SHAKE-128s`.
+- **Composite ML-DSA:** `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`, `ML-DSA-44-Ed25519`, `ML-DSA-65-Ed25519` and `ML-DSA-87-Ed448`. Both halves must verify, and the draft -07 and draft -03 encodings are both accepted.
+
+Before this, the SET verifier checked RSA only, although it listed ES256, ES384, ES512 and EdDSA. HMAC and `none` are refused.
+
+The suite checks both lists with iya-sts's interoperability vectors (`src/tests/sig_interop/`, `src/test_sig_interop.rs`). Every valid vector must verify and every altered one, or one with the wrong certificate, must fail. Each listed method and algorithm must also have a vector that verifies. The RustCrypto crates do the cryptography: `rsa`, `p256`, `p384`, `p521`, `k256`, `ed25519-dalek`, `ed448-goldilocks`, `ml-dsa` and `slh-dsa`.
+
 ## Thread safety
 
 A web application shares this library between its request threads. The contract:
