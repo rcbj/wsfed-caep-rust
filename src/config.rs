@@ -148,7 +148,10 @@ pub fn resolve_config(config: &Map<String, Value>, base_dir: &Path) -> Result<Re
         let cert_pem = material(cert_text, base_dir, "certificate")?;
         let private_key = load_private_key(&key_pem)?;
         let certificate = load_cert(&cert_pem)?;
-        if private_key.n() != certificate.public_key.n() || private_key.e() != certificate.public_key.e() {
+        let Some(public_key) = certificate.key.rsa() else {
+            return Err(fail("config", "the certificate is not for the private key"));
+        };
+        if private_key.n() != public_key.n() || private_key.e() != public_key.e() {
             return Err(fail("config", "the certificate is not for the private key"));
         }
         out.private_key = Some(private_key);
