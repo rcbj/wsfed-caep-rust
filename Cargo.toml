@@ -5,6 +5,7 @@
 name = "wsfed-caep"
 version = "0.1.2"
 edition = "2021"
+rust-version = "1.89"
 license = "MIT"
 authors = ["rcbjBlueMars <9321971+rcbjBlueMars@users.noreply.github.com>"]
 description = "Server-side WS-Federation relying party"
