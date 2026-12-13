@@ -97,6 +97,8 @@ On rcbj's workstation the Grok agent records what it learns about this repositor
 ## Signature algorithms (#72)
 
 README.md's [Signature algorithms](README.md#signature-algorithms) section is the one list of what this library verifies (every JWS `alg`, every XML SignatureMethod URI, certificate key types, runtime); keep it equal to `sigalg::JWS_ASYMMETRIC` and `xmlsigalg::XML_METHODS`, and do not repeat the list elsewhere. `src/test_sig_interop.rs` holds it: every vector in `src/tests/sig_interop/` (data only; regenerate with `sig-interop-vectors/generate.mjs`) must get its verdict through `verify_signed`, `validate_token` and `verify_compact_jws`, and every listed algorithm needs a passing vector.
+
+The same README section's *Signed by the library* and the README's [Encryption algorithms](README.md#encryption-algorithms) say exactly what the library signs (`signature::sign_enveloped`, rsa-sha256 only; `x509util::create_named_key_pair`, sha256WithRSAEncryption; the embedded PEP's ES256/RS256 through `iya-pep`) and decrypts (`encryption::decrypt_element`: RSA-OAEP key transport, AES-GCM/CBC content; `metadata::ENCRYPTION_METHODS`). Keep them equal to that code (#78).
 - `src/sigalg.rs` and `src/xmlsigalg.rs` are shared word for word with saml2-sp-rust; `sigalg.rs` also with gnap-caep-risc-rust and oidc-caep-risc-rust. Change them together.
 - `IdpCert` holds `key: XmlKey`. `config.rs` asks `key.rsa()` when it compares the relying party's own certificate with its private key.
 - With no c14n Transform, the reference default is inclusive C14N 1.0. The Signature is excluded only under the enveloped-signature transform.

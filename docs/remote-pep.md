@@ -57,7 +57,7 @@ api xacml/issue-pep-credential "$(jq -n --rawfile csr pep-key.csr \
   '{name: "pep-orders", csr: $csr, application: "<application id>"}')"
 ```
 
-`application` binds the PEP to the application in the same call (`POST /admin-api/xacml/set-pep-application` does it on its own). An EC P-256 key is preferred; RSA of 2048 bits or more is accepted. **The key must be the PEP's own**: this library refuses a configuration where it is `privateKey` (the relying party's signing and decryption key) and the receiver's TLS client key.
+`application` binds the PEP to the application in the same call (`POST /admin-api/xacml/set-pep-application` does it on its own). An EC P-256 key is preferred; RSA of 2048 bits or more is accepted. **The key must be the PEP's own**: this library refuses a configuration where it is `privateKey` (the relying party's decryption key, which signs nothing in WS-Federation) and the receiver's TLS client key.
 
 Console: **Protocols → XACML → Remote PEPs**, **Certify the key**, then the PEP's Overview, **Embedded in an application**.
 
