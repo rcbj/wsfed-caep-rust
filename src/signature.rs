@@ -4,28 +4,22 @@
 use crate::error::{fail, Result};
 use crate::names::{C14N10, C14N10_COMMENTS, DS, ENVELOPED, EXC_C14N, EXC_C14N_COMMENTS, RSA_SHA256};
 use crate::xml::{self, XmlDoc};
+use crate::xmlsigalg::{self, XmlKey, XML_METHOD_NAMES};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use rsa::pkcs1v15::{SigningKey, VerifyingKey};
-use rsa::signature::{SignatureEncoding, Signer, Verifier};
+use rsa::pkcs1v15::SigningKey;
+use rsa::signature::{SignatureEncoding, Signer};
 use rsa::RsaPrivateKey;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use ua_cryptography_xml_c14n::roxmltree::Node;
 use ua_cryptography_xml_c14n::{canonicalize, Algorithm};
 
+/// A signing certificate and its public key: RSA, EC (P-256, P-384, P-521),
+/// ML-DSA or SLH-DSA (src/xmlsigalg.rs).
 #[derive(Clone)]
 pub struct IdpCert {
     pub der: Vec<u8>,
-    pub public_key: rsa::RsaPublicKey,
-}
-
-fn sig_alg(uri: &str) -> Option<&'static str> {
-    match uri {
-        RSA_SHA256 => Some("sha256"),
-        "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384" => Some("sha384"),
-        "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512" => Some("sha512"),
-        _ => None,
-    }
+    pub key: XmlKey,
 }
 
 fn digest_alg(uri: &str) -> Option<&'static str> {
@@ -98,10 +92,10 @@ pub fn verify_signed(element: Node, certs: &[IdpCert], what: &str) -> Result<Opt
         return Err(fail("signature", format!("{what}'s signature uses the canonicalization {shown}, which is refused")));
     }
     let sig_method = algorithm_of(signed_info, "SignatureMethod");
-    let Some(hash_name) = sig_alg(sig_method.as_str()) else {
+    if !xmlsigalg::is_method(&sig_method) {
         let shown = if sig_method.is_empty() { "(none)".to_string() } else { sig_method };
-        return Err(fail("signature", format!("{what}'s signature uses {shown}, which is refused (SHA-1 and non-RSA algorithms are not accepted)")));
-    };
+        return Err(fail("signature", format!("{what}'s signature uses {shown}, which is refused (accepted: {XML_METHOD_NAMES}; SHA-1 is not)")));
+    }
     let refs = xml::children(signed_info, DS, "Reference");
     if refs.len() != 1 {
         return Err(fail("signature", format!("{}'s signature has {} references; exactly one is accepted", what, refs.len())));
@@ -128,7 +122,10 @@ pub fn verify_signed(element: Node, certs: &[IdpCert], what: &str) -> Result<Opt
     if certs.is_empty() {
         return Err(fail("signature", format!("no signing certificate is known for the identity provider, so {what} cannot be verified")));
     }
-    let mut ref_alg = EXC_C14N.to_string();
+    // XMLDSig 4.4.3.2: with no canonicalization Transform, the node-set is
+    // serialized with inclusive Canonical XML 1.0 (iya-sts's ECDSA signatures
+    // list only enveloped-signature).
+    let mut ref_alg = C14N10.to_string();
     let mut prefixes = Vec::new();
     let mut enveloped = false;
     for transform in &transforms {
@@ -142,7 +139,7 @@ pub fn verify_signed(element: Node, certs: &[IdpCert], what: &str) -> Result<Opt
             ref_alg = alg;
         }
     }
-    let excluded = if enveloped { Some(sig_el) } else { Some(sig_el) };
+    let excluded = if enveloped { Some(sig_el) } else { None };
     let ref_c14n = canon(element, &ref_alg, &prefixes, excluded)?;
     let got = digest(digest_name, &ref_c14n)?;
     let want = b64_text(xml::child(reference, DS, "DigestValue")?).map_err(|_| fail("signature", format!("{what}'s signature does not verify against the identity provider's certificate: the signature does not verify")))?;
@@ -155,7 +152,7 @@ pub fn verify_signed(element: Node, certs: &[IdpCert], what: &str) -> Result<Opt
     let sig_bytes = b64_text(xml::child(sig_el, DS, "SignatureValue")?).map_err(|err| fail("signature", format!("{what}'s signature does not verify against the identity provider's certificate: {err}")))?;
     let mut reason = "the signature does not verify".to_string();
     for cert in certs {
-        if !verify_pkcs1(&cert.public_key, hash_name, &info_bytes, &sig_bytes) {
+        if !xmlsigalg::verify(&cert.key, &sig_method, &info_bytes, &sig_bytes) {
             reason = "the signature does not verify".to_string();
             continue;
         }
@@ -163,17 +160,6 @@ pub fn verify_signed(element: Node, certs: &[IdpCert], what: &str) -> Result<Opt
         return Ok(Some(text));
     }
     Err(fail("signature", format!("{what}'s signature does not verify against the identity provider's certificate: {reason}")))
-}
-
-fn verify_pkcs1(key: &rsa::RsaPublicKey, hash_name: &str, message: &[u8], signature: &[u8]) -> bool {
-    let sig = rsa::pkcs1v15::Signature::try_from(signature).ok();
-    let Some(sig) = sig else { return false };
-    match hash_name {
-        "sha256" => VerifyingKey::<Sha256>::new(key.clone()).verify(message, &sig).is_ok(),
-        "sha384" => VerifyingKey::<Sha384>::new(key.clone()).verify(message, &sig).is_ok(),
-        "sha512" => VerifyingKey::<Sha512>::new(key.clone()).verify(message, &sig).is_ok(),
-        _ => false,
-    }
 }
 
 pub fn sign_enveloped(xml: &str, element_id: &str, key: &RsaPrivateKey, cert_pem: &str) -> Result<String> {

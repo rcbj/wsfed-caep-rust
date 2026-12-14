@@ -7,10 +7,10 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use pem::Pem;
 use chrono::{Datelike, Timelike};
-use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
-use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
+use rsa::pkcs1::DecodeRsaPrivateKey;
+use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
 use rsa::signature::{SignatureEncoding, Signer};
-use rsa::{pkcs1v15::SigningKey, RsaPrivateKey, RsaPublicKey};
+use rsa::{pkcs1v15::SigningKey, RsaPrivateKey};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use x509_parser::prelude::FromDer;
@@ -186,13 +186,11 @@ pub fn load_cert(pem_text: &str) -> Result<IdpCert> {
 }
 
 pub fn cert_from_der(der: &[u8]) -> Result<IdpCert> {
-    let (_, cert) = X509Certificate::from_der(der).map_err(|err| fail("config", format!("the private key or certificate cannot be read: {err}")))?;
-    let spki = cert.public_key().raw;
-    let public_key = RsaPublicKey::from_public_key_der(spki).or_else(|_| {
-        let bits = subject_public_key_bits(spki);
-        RsaPublicKey::from_pkcs1_der(&bits)
-    }).map_err(|err| fail("config", format!("the private key or certificate cannot be read: {err}")))?;
-    Ok(IdpCert { der: der.to_vec(), public_key })
+    X509Certificate::from_der(der).map_err(|err| fail("config", format!("the private key or certificate cannot be read: {err}")))?;
+    // RSA, EC (P-256, P-384, P-521), ML-DSA-44/65/87 or SLH-DSA (src/xmlsigalg.rs).
+    let key = crate::xmlsigalg::XmlKey::from_certificate(der)
+        .ok_or_else(|| fail("config", "the private key or certificate cannot be read: its public key is not RSA, EC P-256/P-384/P-521, ML-DSA or SLH-DSA"))?;
+    Ok(IdpCert { der: der.to_vec(), key })
 }
 
 pub fn cert_pem_body(der: &[u8]) -> String {

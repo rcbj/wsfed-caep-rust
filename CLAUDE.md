@@ -11,7 +11,7 @@ Rust port of the server-side WS-Federation relying party. Crate `wsfed-caep`, ed
 
 `RelyingParty::from_file("wsfed.json", None)`, then `login` and `handle_reply`. JSON keys are the Node keys.
 
-The party accepts SAML 2.0 assertions with bearer confirmation `urn:oasis:names:tc:SAML:2.0:cm:bearer`. It reads IdP metadata, writes RP metadata, verifies XML signatures (rsa-sha256 is `http://www.w3.org/2001/04/xmldsig-more#rsa-sha256`), decrypts encrypted elements, and caches assertion ids. Status success is `urn:oasis:names:tc:SAML:2.0:status:Success`. The default subject attribute is `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier`. `wsfed-caep generate-keys` writes a self-signed RSA key pair. The subject key identifier is the SHA-1 of the PKCS#1 public key. Exclusive canonicalization comes from `ua-cryptography-xml-c14n`. This crate does not link libxml2 and does not wrap a WS-Federation framework.
+The party accepts SAML 2.0 assertions with bearer confirmation `urn:oasis:names:tc:SAML:2.0:cm:bearer`. It reads IdP metadata, writes RP metadata, verifies XML signatures (README.md, Signature algorithms; see below), decrypts encrypted elements, and caches assertion ids. Status success is `urn:oasis:names:tc:SAML:2.0:status:Success`. The default subject attribute is `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier`. `wsfed-caep generate-keys` writes a self-signed RSA key pair. The subject key identifier is the SHA-1 of the PKCS#1 public key. Exclusive canonicalization comes from `ua-cryptography-xml-c14n`. This crate does not link libxml2 and does not wrap a WS-Federation framework.
 
 ## signals
 
@@ -93,3 +93,16 @@ README.md's `## Credentials` (same six headings in all four Rust libraries: the 
 ## Notes another agent kept about this repository
 
 On rcbj's workstation the Grok agent records what it learns about this repository outside the repository: topic files under `~/.grok/memory-v2/` (the iya-sts and id-proto-debugger workspaces hold most of the library and iya-pep notes) and the full text of its sessions in `~/.grok/sessions/session_search.sqlite` (table `session_docs`). Before deciding something was never recorded, search them: `grep -ril TERM ~/.grok/memory-v2/workspaces/*/topics ~/.grok/memory-v2/global/topics`. They may be out of date; check what they say against this repository.
+
+## Signature algorithms (#72)
+
+[Signature algorithms](docs/algorithms.md#signature-algorithms) is the one list of what this library verifies (every JWS `alg`, every XML SignatureMethod URI, certificate key types, runtime); keep it equal to `sigalg::JWS_ASYMMETRIC` and `xmlsigalg::XML_METHODS`, and do not repeat the list elsewhere. `src/test_sig_interop.rs` holds it: every vector in `src/tests/sig_interop/` (data only; regenerate with `sig-interop-vectors/generate.mjs`) must get its verdict through `verify_signed`, `validate_token` and `verify_compact_jws`, and every listed algorithm needs a passing vector.
+
+The same README section's *Signed by the library* and the README's [Encryption algorithms](docs/algorithms.md#encryption-algorithms) say exactly what the library signs (`signature::sign_enveloped`, rsa-sha256 only; `x509util::create_named_key_pair`, sha256WithRSAEncryption; the embedded PEP's ES256/RS256 through `iya-pep`) and decrypts (`encryption::decrypt_element`: RSA-OAEP key transport, AES-GCM/CBC content; `metadata::ENCRYPTION_METHODS`). Keep them equal to that code (#78).
+- `src/sigalg.rs` and `src/xmlsigalg.rs` are shared word for word with saml2-sp-rust; `sigalg.rs` also with gnap-caep-risc-rust and oidc-caep-risc-rust. Change them together.
+- `IdpCert` holds `key: XmlKey`. `config.rs` asks `key.rsa()` when it compares the relying party's own certificate with its private key.
+- With no c14n Transform, the reference default is inclusive C14N 1.0. The Signature is excluded only under the enveloped-signature transform.
+- rcbj/iya-sts#2692: iya-sts's ECDSA XML signatures omit the exc-c14n Transform, so an ECDSA assertion inside an RSTR (always, in WS-Federation) fails its digest. `an_ecdsa_assertion_inside_a_response_is_canonicalized_inclusively` holds this. Do not "fix" it by assuming exclusive.
+- In `validate_token`, the exclusive-c14n assertions in an RSTR pass the signature, and a later claim check refuses them.
+- The wire formats come from `sig-interop-vectors/SPEC.md`. Never read iya-sts source: it is BUSL-1.1.
+- `ed448-goldilocks` is pinned `=0.14.0-pre.15`: a pre-release, but the only Ed448 crate on the signature 3 generation. ECDSA accepts a high `s`, because k256 alone would refuse it.

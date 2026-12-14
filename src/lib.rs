@@ -14,10 +14,12 @@ pub mod pep;
 pub mod relying_party;
 pub mod replay;
 pub mod signature;
+pub mod sigalg;
 pub mod ssf;
 pub mod token;
 pub mod x509util;
 pub mod xml;
+pub mod xmlsigalg;
 
 pub use config::{read_config_file, resolve_config, Resolved};
 pub use error::{fail, Result, WsFedError};
@@ -67,3 +69,5 @@ mod test_demo;
 mod test_demo_decisions;
 #[cfg(test)]
 mod test_concurrency;
+#[cfg(test)]
+mod test_sig_interop;
