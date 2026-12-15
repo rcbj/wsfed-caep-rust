@@ -36,7 +36,7 @@ fn party(extra: Value) -> RelyingParty {
 fn signed_in(rp: RelyingParty) -> (App, HashMap<String, String>) {
     let app = App::new(rp, None);
     app.sessions_handle().lock().unwrap().insert("s-1".into(), login_of("alice<b>", "IDP-1"));
-    let cookie = HashMap::from([("cookie".to_string(), format!("sid={}", app.sign("s-1")))]);
+    let cookie = HashMap::from([("cookie".to_string(), format!("wsfed_caep_rust_sid={}", app.sign("s-1")))]);
     (app, cookie)
 }
 
@@ -67,7 +67,7 @@ fn the_status_needs_a_sign_in_and_the_page_has_three_tabs() {
     for path in ["/pep-status", "/pep-status.html"] {
         let (status, _, _) = app.handle("GET", path, &HashMap::new(), b"");
         assert_eq!(status, 401, "{path} without a sign-in");
-        let (status, _, _) = app.handle("GET", path, &HashMap::from([("cookie".to_string(), "sid=forged.x".to_string())]), b"");
+        let (status, _, _) = app.handle("GET", path, &HashMap::from([("cookie".to_string(), "wsfed_caep_rust_sid=forged.x".to_string())]), b"");
         assert_eq!(status, 401, "{path} with a cookie that isn't signed");
         let (status, _, _) = app.handle("GET", path, &cookie, b"");
         assert_eq!(status, 200, "{path} signed in");

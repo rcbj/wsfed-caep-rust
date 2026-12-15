@@ -47,7 +47,7 @@ fn sign_in_cleanup_and_logout() {
     assert_eq!(format!("{}://{}{}", parsed.scheme(), parsed.host_str().unwrap(), parsed.path()), PASSIVE);
     let params = first_map(parsed.query().unwrap_or(""));
     assert_eq!(params.get("wa").map(String::as_str), Some("wsignin1.0"));
-    let pending = cookie(&fields, "wsfed_pending");
+    let pending = cookie(&fields, "wsfed_caep_rust_pending");
     assert!(!pending.is_empty());
     let made = stub::signed_assertion(&AssertionOptions::default()).unwrap();
     let result = stub::wresult(&WResultOptions { token: Some(made.xml), ..WResultOptions::default() }).unwrap();
@@ -56,11 +56,11 @@ fn sign_in_cleanup_and_logout() {
         .append_pair("wresult", &result)
         .append_pair("wctx", params.get("wctx").map(String::as_str).unwrap_or(""))
         .finish();
-    let (status, fields, msg) = app.handle("POST", "/wsfed", &header(&[("cookie", &format!("wsfed_pending={pending}"))]), form.as_bytes());
+    let (status, fields, msg) = app.handle("POST", "/wsfed", &header(&[("cookie", &format!("wsfed_caep_rust_pending={pending}"))]), form.as_bytes());
     assert_eq!(status, 303, "{}", String::from_utf8_lossy(&msg));
-    let sid = cookie(&fields, "sid");
+    let sid = cookie(&fields, "wsfed_caep_rust_sid");
     assert!(!sid.is_empty());
-    let (status, fields, body) = app.handle("GET", "/live-status", &header(&[("cookie", &format!("sid={sid}"))]), b"");
+    let (status, fields, body) = app.handle("GET", "/live-status", &header(&[("cookie", &format!("wsfed_caep_rust_sid={sid}"))]), b"");
     assert_eq!(status, 200);
     assert!(fields.iter().any(|(name, value)| name == "cache-control" && value == "no-store"));
     let live: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -70,16 +70,16 @@ fn sign_in_cleanup_and_logout() {
     assert_eq!(live["events"], json!([]));
     let text = String::from_utf8_lossy(&body);
     assert!(!text.contains("Assertion") && !text.contains("wresult"), "{text}");
-    let (status, _, page) = app.handle("GET", "/", &header(&[("cookie", &format!("sid={sid}"))]), b"");
+    let (status, _, page) = app.handle("GET", "/", &header(&[("cookie", &format!("wsfed_caep_rust_sid={sid}"))]), b"");
     assert_eq!(status, 200);
     let page = String::from_utf8_lossy(&page);
     assert!(page.contains("<h1>Signed in as alice-1234</h1>"), "{page}");
     assert!(page.contains(crate::test_support::IDP_ENTITY), "{page}");
-    let (status, fields, _) = app.handle("GET", "/wsfed?wa=wsignoutcleanup1.0", &header(&[("cookie", &format!("sid={sid}"))]), b"");
+    let (status, fields, _) = app.handle("GET", "/wsfed?wa=wsignoutcleanup1.0", &header(&[("cookie", &format!("wsfed_caep_rust_sid={sid}"))]), b"");
     assert_eq!(status, 200);
     let content_type = fields.iter().find(|(name, _)| name.eq_ignore_ascii_case("content-type")).map(|(_, value)| value.clone()).unwrap();
     assert_eq!(content_type, "image/gif");
-    let (_, _, page) = app.handle("GET", "/", &header(&[("cookie", &format!("sid={sid}"))]), b"");
+    let (_, _, page) = app.handle("GET", "/", &header(&[("cookie", &format!("wsfed_caep_rust_sid={sid}"))]), b"");
     let page = String::from_utf8_lossy(&page);
     assert!(page.contains("Sign in with WS-Federation"), "{page}");
     let (status, fields, _) = app.handle("POST", "/logout", &HashMap::new(), b"");
@@ -126,7 +126,7 @@ fn live_status_records_events_and_session_revoked_ends_only_its_subjects_session
     let (_, fields, _) = app.handle("GET", "/login", &HashMap::new(), b"");
     let location = fields.iter().find(|(name, _)| name.eq_ignore_ascii_case("location")).map(|(_, value)| value.clone()).unwrap();
     let params = first_map(url::Url::parse(&location).unwrap().query().unwrap_or(""));
-    let pending = cookie(&fields, "wsfed_pending");
+    let pending = cookie(&fields, "wsfed_caep_rust_pending");
     let made = stub::signed_assertion(&AssertionOptions::default()).unwrap();
     let result = stub::wresult(&WResultOptions { token: Some(made.xml), ..WResultOptions::default() }).unwrap();
     let form = url::form_urlencoded::Serializer::new(String::new())
@@ -134,10 +134,10 @@ fn live_status_records_events_and_session_revoked_ends_only_its_subjects_session
         .append_pair("wresult", &result)
         .append_pair("wctx", params.get("wctx").map(String::as_str).unwrap_or(""))
         .finish();
-    let (_, fields, _) = app.handle("POST", "/wsfed", &header(&[("cookie", &format!("wsfed_pending={pending}"))]), form.as_bytes());
-    let sid = cookie(&fields, "sid");
+    let (_, fields, _) = app.handle("POST", "/wsfed", &header(&[("cookie", &format!("wsfed_caep_rust_pending={pending}"))]), form.as_bytes());
+    let sid = cookie(&fields, "wsfed_caep_rust_sid");
     let status = |app: &App| -> serde_json::Value {
-        let (_, _, body) = app.handle("GET", "/live-status", &header(&[("cookie", &format!("sid={sid}"))]), b"");
+        let (_, _, body) = app.handle("GET", "/live-status", &header(&[("cookie", &format!("wsfed_caep_rust_sid={sid}"))]), b"");
         serde_json::from_slice(&body).unwrap()
     };
     app.remember(&signal(events::event("credential_change"), "jti-1", Vec::new()));

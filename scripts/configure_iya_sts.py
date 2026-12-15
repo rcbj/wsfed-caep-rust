@@ -798,6 +798,82 @@ def _generate_keys(config_path: str, realm: str = "") -> None:
         raise SystemExit(f"wsfed-caep generate-keys exited {completed.returncode}")
 
 
+TRANSACTION_HEADER = "Iya-Transaction-ID"
+
+TRANSACTION_REQUIRED_HELP = (
+    "iya-sts refused {method} {path} with transaction_required: this realm's transactions.enforce is on "
+    "and the call carried no Iya-Transaction-ID. Either run an iya-sts that lets a client-credentials "
+    "token create a transaction identifier (rcbj/iya-sts#2761), or set the realm's transactions.enforce "
+    "to warn: POST {base}/admin-api/config/set {{\"key\":\"transactions.enforce\",\"value\":\"warn\"}}"
+)
+
+
+class TransactionalCalls:
+    """The /admin-api calls this script makes, each with an Iya-Transaction-ID when iya-sts marks it.
+
+    iya-sts's GET /admin-api index marks an operation that needs a transaction identifier
+    (transaction: {"type": "api"}); in product mode transactions.enforce is on, and such a call
+    without one is refused with 400 transaction_required. The index is read once. Before each
+    marked call a fresh identifier is created (POST /admin-api/transactions) with THE SAME access
+    token that makes the call, because iya-sts binds a program's identifier to that token, and
+    each identifier is used once. With no index, or a create iya-sts refuses (an older iya-sts
+    answers 403 transaction_forbidden), the call goes without the header, which runs under warn
+    or off. Neither the identifier nor its status handle is ever printed: both are secrets.
+    """
+
+    def __init__(self, base: str, ca: str | None, request=None):
+        self.base = base
+        self.ca = ca
+        self._request = request
+        self._marked: dict | None = None
+
+    def _json(self, *args, **kwargs) -> dict:
+        return (self._request or _json)(*args, **kwargs)
+
+    def _index(self, bearer: str) -> dict:
+        if self._marked is None:
+            self._marked = {}
+            try:
+                answer = self._json(f"{self.base}/admin-api", self.ca, headers={"accept": "application/json", "authorization": f"Bearer {bearer}"})
+                operations = answer["body"].get("operations") if answer["status"] == 200 and isinstance(answer["body"], dict) else None
+                for row in operations or []:
+                    if isinstance(row, dict) and isinstance(row.get("transaction"), dict) and row.get("operationId"):
+                        self._marked[(str(row.get("method", "")).upper(), row.get("path"))] = row["operationId"]
+            except Exception as error:
+                print(f"  the /admin-api index could not be read ({str(error)[:160]}); calls go without {TRANSACTION_HEADER}")
+        return self._marked
+
+    def operation_of(self, method: str, path: str, bearer: str) -> str | None:
+        """The operationId of a marked operation, or None; path is relative to /admin-api."""
+        return self._index(bearer).get((method.upper(), "/admin-api" + path.split("?", 1)[0]))
+
+    def _identifier(self, operation: str, bearer: str) -> str | None:
+        try:
+            answer = self._json(f"{self.base}/admin-api/transactions", self.ca, "POST",
+                                {"accept": "application/json", "content-type": "application/json", "authorization": f"Bearer {bearer}"},
+                                json.dumps({"operation": operation, "type": "api"}))
+        except Exception as error:
+            print(f"  iya-sts refused a transaction identifier for {operation} ({str(error)[:160]}); calling without one")
+            return None
+        identifier = answer["body"].get("transactionId") if isinstance(answer["body"], dict) else None
+        if answer["status"] not in (200, 201) or not isinstance(identifier, str) or not identifier:
+            print(f"  iya-sts refused a transaction identifier for {operation} (status {answer['status']}); calling without one")
+            return None
+        return identifier
+
+    def post(self, path: str, body: dict, bearer: str) -> dict:
+        headers = {"accept": "application/json", "content-type": "application/json", "authorization": f"Bearer {bearer}"}
+        operation = self.operation_of("POST", path, bearer)
+        if operation:
+            identifier = self._identifier(operation, bearer)
+            if identifier:
+                headers[TRANSACTION_HEADER] = identifier
+        reply = self._json(f"{self.base}/admin-api{path}", self.ca, "POST", headers, json.dumps(body))
+        if reply["status"] == 400 and isinstance(reply["body"], dict) and reply["body"].get("error") == "transaction_required":
+            raise SystemExit(TRANSACTION_REQUIRED_HELP.format(method="POST", path=f"/admin-api{path}", base=self.base))
+        return reply
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(list(sys.argv[1:] if argv is None else argv))
     if args["help"]:
@@ -849,6 +925,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit("neither ADMIN_API_CLIENT_SECRET nor STS_ADMIN_API_CLIENT_SECRET is set, so no /admin-api token can be minted.")
     token = _mint(origin, base, ca, secret)
     security_token: list[str] = []
+    transactional = TransactionalCalls(base, ca)
 
     def api(path: str, body: dict, security: bool = False) -> dict:
         # A change iya-sts counts as security (a Directory > Policies policy, such as the realm's
@@ -860,7 +937,7 @@ def main(argv: list[str] | None = None) -> None:
             if not security_token:
                 security_token.append(_mint(origin, base, ca, secret, "admin:read admin:security"))
             bearer = security_token[0]
-        return _json(f"{base}/admin-api{path}", ca, "POST", {"accept": "application/json", "content-type": "application/json", "authorization": f"Bearer {bearer}"}, json.dumps(body))
+        return transactional.post(path, body, bearer)
 
     create, add_reply = plan_for(files, base, args["test_user"])[:2]
     created = api("/applications/create", create["body"])

@@ -294,3 +294,19 @@ print("ok")
     assert!(text.contains("ok"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The install script's Iya-Transaction-ID handling, against a stubbed HTTP
+/// layer (scripts/test_configure_transactions.py): a marked /admin-api call
+/// carries a fresh identifier made with the calling token, an unmarked one
+/// carries none, and with no index or a refused create the call goes without it.
+#[test]
+fn configure_sends_transaction_identifiers() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let output = std::process::Command::new("python3")
+        .arg(format!("{root}/scripts/test_configure_transactions.py"))
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("OK"), "{text}");
+}
