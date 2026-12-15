@@ -49,7 +49,7 @@ pub(crate) fn sign_in(app: &App, token: Option<String>) -> (HashMap<String, Stri
     let (_, fields, _) = app.handle("GET", "/login", &HashMap::new(), b"");
     let location = fields.iter().find(|(k, _)| k == "location").map(|(_, v)| v.clone()).unwrap();
     let params = first_map(url::Url::parse(&location).unwrap().query().unwrap_or(""));
-    let pending = set_cookie(&fields, "wsfed_pending");
+    let pending = set_cookie(&fields, "wsfed_caep_rust_pending");
     let token = token.unwrap_or_else(|| stub::signed_assertion(&AssertionOptions::default()).unwrap().xml);
     let wresult = stub::wresult(&WResultOptions { token: Some(token), ..WResultOptions::default() }).unwrap();
     let form = url::form_urlencoded::Serializer::new(String::new())
@@ -57,9 +57,9 @@ pub(crate) fn sign_in(app: &App, token: Option<String>) -> (HashMap<String, Stri
         .append_pair("wresult", &wresult)
         .append_pair("wctx", params.get("wctx").map(String::as_str).unwrap_or(""))
         .finish();
-    let (status, fields, body) = app.handle("POST", "/wsfed", &header("cookie", &format!("wsfed_pending={pending}")), form.as_bytes());
+    let (status, fields, body) = app.handle("POST", "/wsfed", &header("cookie", &format!("wsfed_caep_rust_pending={pending}")), form.as_bytes());
     assert_eq!(status, 303, "{}", String::from_utf8_lossy(&body));
-    (header("cookie", &format!("sid={}", set_cookie(&fields, "sid"))), wresult)
+    (header("cookie", &format!("wsfed_caep_rust_sid={}", set_cookie(&fields, "wsfed_caep_rust_sid"))), wresult)
 }
 
 #[test]
