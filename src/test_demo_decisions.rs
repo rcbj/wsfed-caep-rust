@@ -103,7 +103,7 @@ fn signed_in(app: &App, who: &str, acr: bool) -> HashMap<String, String> {
 fn visit(app: &App, cookie: &HashMap<String, String>, method: &str, path: &str, access: Access) -> (u16, String, u16) {
     let (status, fields, body) = app.handle(method, path, cookie, b"");
     assert!(fields.iter().any(|(k, v)| k == "content-type" && v.starts_with("text/html")), "{path} is a page");
-    let sid = cookie["cookie"].trim_start_matches("sid=").rsplit_once('.').unwrap().0.to_string();
+    let sid = cookie["cookie"].trim_start_matches("wsfed_caep_rust_sid=").rsplit_once('.').unwrap().0.to_string();
     let login = app.sessions_handle().lock().unwrap().get(&sid).cloned().expect("the session");
     let direct = app.rp.decide(&login, &access).http_status();
     (status, text(body), direct)
@@ -187,7 +187,7 @@ fn writing_an_order_is_refused_even_to_the_allowed_user() {
 fn a_sign_in_without_an_acr_is_refused_the_order() {
     let (app, _) = demo("noacr");
     let cookie = signed_in(&app, "ada", false);
-    let sid = cookie["cookie"].trim_start_matches("sid=").rsplit_once('.').unwrap().0.to_string();
+    let sid = cookie["cookie"].trim_start_matches("wsfed_caep_rust_sid=").rsplit_once('.').unwrap().0.to_string();
     assert_eq!(app.sessions_handle().lock().unwrap()[&sid].authn_context_class_ref, None, "the sign-in carried no AuthnContextClassRef");
     let (status, page, direct) = order_42(&app, &cookie, "GET");
     assert_eq!((status, direct), (403, 403), "read on an order needs an acr: {page}");
@@ -245,7 +245,7 @@ fn assert_counts(app: &App, cookie: &HashMap<String, String>, decisions: i64, al
 }
 
 fn track(app: &App, receiver: &SignalsReceiver, cookie: &HashMap<String, String>) {
-    let sid = cookie["cookie"].trim_start_matches("sid=").rsplit_once('.').unwrap().0.to_string();
+    let sid = cookie["cookie"].trim_start_matches("wsfed_caep_rust_sid=").rsplit_once('.').unwrap().0.to_string();
     let login = app.sessions_handle().lock().unwrap().get(&sid).cloned().expect("the session");
     receiver.track(&sid, &login, None);
 }

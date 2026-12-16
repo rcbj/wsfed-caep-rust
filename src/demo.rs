@@ -214,14 +214,14 @@ impl App {
 
     fn pending(&self, value: &str, age: i64) -> String {
         let secure = if self.secure.is_empty() { "; Secure" } else { self.secure.as_str() };
-        format!("wsfed_pending={value}; Path={}; HttpOnly; SameSite=None{secure}; Max-Age={age}", self.reply_path)
+        format!("wsfed_caep_rust_pending={value}; Path={}; HttpOnly; SameSite=None{secure}; Max-Age={age}", self.reply_path)
     }
 
     pub fn handle(&self, method: &str, target: &str, headers: &HashMap<String, String>, body: &[u8]) -> Answer {
         let path = target.split_once('?').map(|(path, _)| path).unwrap_or(target);
         let path = if path.is_empty() { "/" } else { path };
         let jar = cookies(headers.get("cookie").map(String::as_str).unwrap_or(""));
-        let sid = self.unsign(jar.get("sid").map(String::as_str).unwrap_or(""));
+        let sid = self.unsign(jar.get("wsfed_caep_rust_sid").map(String::as_str).unwrap_or(""));
         let method = method.to_ascii_uppercase();
         if path == "/healthz" && method == "GET" {
             return (200, vec![("content-type".to_string(), "text/plain".to_string())], b"ok".to_vec());
@@ -246,10 +246,10 @@ impl App {
                 if let Some(receiver) = self.receiver() { receiver.untrack(&sid); }
             }
             let gif = STANDARD.decode(GIF_B64).unwrap_or_default();
-            return (200, vec![("content-type".to_string(), "image/gif".to_string()), ("set-cookie".to_string(), format!("sid=; Path=/; HttpOnly; Max-Age=0{}", self.secure))], gif);
+            return (200, vec![("content-type".to_string(), "image/gif".to_string()), ("set-cookie".to_string(), format!("wsfed_caep_rust_sid=; Path=/; HttpOnly; Max-Age=0{}", self.secure))], gif);
         }
         if path == self.reply_path && method == "POST" {
-            let pending = self.unsign(jar.get("wsfed_pending").map(String::as_str).unwrap_or(""));
+            let pending = self.unsign(jar.get("wsfed_caep_rust_pending").map(String::as_str).unwrap_or(""));
             let ids = if pending.is_empty() { Vec::new() } else { vec![pending] };
             let form = String::from_utf8_lossy(body).into_owned();
             let who = self.rp.handle_reply(ReplyRequest { method: "POST".to_string(), url: target.to_string(), body: ReplyBody::Text(form.clone()) }, &ids);
@@ -270,7 +270,7 @@ impl App {
             return (303, vec![
                 ("location".to_string(), next),
                 ("set-cookie".to_string(), self.pending("", 0)),
-                ("set-cookie".to_string(), format!("sid={}; Path=/; HttpOnly; SameSite=Lax{}", self.sign(&session_id), self.secure)),
+                ("set-cookie".to_string(), format!("wsfed_caep_rust_sid={}; Path=/; HttpOnly; SameSite=Lax{}", self.sign(&session_id), self.secure)),
             ], Vec::new());
         }
         if path == "/logout" && method == "POST" {
@@ -283,7 +283,7 @@ impl App {
                 Ok(value) => value,
                 Err(err) => return (500, vec![("content-type".to_string(), "text/plain".to_string())], err.to_string().into_bytes()),
             };
-            return (303, vec![("location".to_string(), location), ("set-cookie".to_string(), format!("sid=; Path=/; HttpOnly; Max-Age=0{}", self.secure))], Vec::new());
+            return (303, vec![("location".to_string(), location), ("set-cookie".to_string(), format!("wsfed_caep_rust_sid=; Path=/; HttpOnly; Max-Age=0{}", self.secure))], Vec::new());
         }
         if path == "/FederationMetadata/2007-06/FederationMetadata.xml" && method == "GET" {
             return (200, vec![("content-type".to_string(), "application/samlmetadata+xml".to_string())], self.rp.metadata_xml().into_bytes());

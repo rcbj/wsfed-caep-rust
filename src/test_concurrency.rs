@@ -285,7 +285,7 @@ fn sign_in_as(app: &App, person: &str, session_index: &str) -> HashMap<String, S
     let (_, fields, _) = app.handle("GET", "/login", &HashMap::new(), b"");
     let location = fields.iter().find(|(k, _)| k == "location").map(|(_, v)| v.clone()).unwrap();
     let params = first_map(url::Url::parse(&location).unwrap().query().unwrap_or(""));
-    let pending = set_cookie(&fields, "wsfed_pending");
+    let pending = set_cookie(&fields, "wsfed_caep_rust_pending");
     let token = stub::signed_assertion(&AssertionOptions { person: person.to_string(), name_id: person.to_string(), session_index: session_index.to_string(), ..AssertionOptions::default() }).unwrap().xml;
     let wresult = stub::wresult(&WResultOptions { token: Some(token), ..WResultOptions::default() }).unwrap();
     let form = url::form_urlencoded::Serializer::new(String::new())
@@ -293,9 +293,9 @@ fn sign_in_as(app: &App, person: &str, session_index: &str) -> HashMap<String, S
         .append_pair("wresult", &wresult)
         .append_pair("wctx", params.get("wctx").map(String::as_str).unwrap_or(""))
         .finish();
-    let (status, fields, body) = app.handle("POST", "/wsfed", &cookie(format!("wsfed_pending={pending}")), form.as_bytes());
+    let (status, fields, body) = app.handle("POST", "/wsfed", &cookie(format!("wsfed_caep_rust_pending={pending}")), form.as_bytes());
     assert_eq!(status, 303, "{}", String::from_utf8_lossy(&body));
-    cookie(format!("sid={}", set_cookie(&fields, "sid")))
+    cookie(format!("wsfed_caep_rust_sid={}", set_cookie(&fields, "wsfed_caep_rust_sid")))
 }
 
 fn status_of(app: &App, jar: &HashMap<String, String>) -> Value {
@@ -406,7 +406,7 @@ fn concurrency_demo_serves_users_in_parallel_over_http() {
         let (_, fields, _) = http(port, "GET", "/login", "", "");
         let location = fields.iter().find(|(k, _)| k == "location").map(|(_, v)| v.clone()).unwrap();
         let params = first_map(url::Url::parse(&location).unwrap().query().unwrap_or(""));
-        let pending = set_cookie(&fields, "wsfed_pending");
+        let pending = set_cookie(&fields, "wsfed_caep_rust_pending");
         let token = stub::signed_assertion(&AssertionOptions { person: person.clone(), name_id: person.clone(), ..AssertionOptions::default() }).unwrap().xml;
         let wresult = stub::wresult(&WResultOptions { token: Some(token), ..WResultOptions::default() }).unwrap();
         let form = url::form_urlencoded::Serializer::new(String::new())
@@ -414,9 +414,9 @@ fn concurrency_demo_serves_users_in_parallel_over_http() {
             .append_pair("wresult", &wresult)
             .append_pair("wctx", params.get("wctx").map(String::as_str).unwrap_or(""))
             .finish();
-        let (status, fields, body) = http(port, "POST", "/wsfed", &format!("wsfed_pending={pending}"), &form);
+        let (status, fields, body) = http(port, "POST", "/wsfed", &format!("wsfed_caep_rust_pending={pending}"), &form);
         assert_eq!(status, 303, "{body}");
-        let sid = format!("sid={}", set_cookie(&fields, "sid"));
+        let sid = format!("wsfed_caep_rust_sid={}", set_cookie(&fields, "wsfed_caep_rust_sid"));
         let (_, _, body) = http(port, "GET", "/live-status", &sid, "");
         (person, serde_json::from_str::<Value>(&body).unwrap())
     });
