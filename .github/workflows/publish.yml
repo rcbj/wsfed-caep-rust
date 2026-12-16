@@ -66,7 +66,7 @@ jobs:
         env:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          python3 .github/scripts/release_decision.py decide crates wsfed-caep "$SHA" src Cargo.toml ':(exclude,glob)src/**/tests/**' ':(exclude,glob)src/**/*_test.rs'
+          python3 .github/scripts/release_decision.py decide crates wsfed-caep "$SHA" src Cargo.toml ':(exclude,glob)src/**/tests/**' ':(exclude,glob)src/**/*_test.rs' ':(exclude)src/demo.rs' ':(exclude,glob)src/test_*.rs'
 
       - name: Publish the crate
         if: steps.decide.outputs.release == 'true'
