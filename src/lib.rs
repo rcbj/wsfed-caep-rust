@@ -17,6 +17,7 @@ pub mod signature;
 pub mod sigalg;
 pub mod ssf;
 pub mod token;
+pub mod token_cache;
 pub mod x509util;
 pub mod xml;
 pub mod xmlsigalg;

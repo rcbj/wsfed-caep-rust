@@ -45,6 +45,10 @@ The generated certificate's subject is `CN=wsfed-caep-rust demo RP, OU=<realm>` 
 
 **Plain http.** Federation metadata from a URL and every Shared Signals transmitter call (configuration, JWKS, stream, poll) use https. A plain `http://` URL is refused before any connection unless its host is loopback (`127.0.0.0/8`, `::1`, `localhost`), because metadata carries the signing keys and Shared Signals carry SETs and the bearer token. Redirects are not followed. A URL with userinfo is never loopback, and a URL holding whitespace or a control character is refused. The `WsFedError` keeps the fetch's code (`metadata`, `ssf`) and its message names the scheme and host only. There is no opt-out. The relying party's own realm and reply URL may stay http: they are never fetched.
 
+## Session and replay state
+
+The Shared Signals receiver's session index is sealed in memory (AES-256-GCM under a random key held only in this process), and every record is found by HMACs of its local session id, person, email and identity provider session. The replay cache keys assertions by an HMAC of their id. `credential-change`, `token-claims-change` and `identifier-changed` now end sessions too. Nothing new needs configuring. Every default and option is in [Session and replay state security](docs/token-cache.md).
+
 ## Embedded PEP (features `pep` and `local`)
 
 Ask iya-sts's authorization policy whether a signed-in person may act on a resource, through the embedded Remote PEP (the shared [`iya-pep`](https://github.com/rcbj/iya-pep-rust) crate; iya-sts [#1206](https://github.com/rcbj/iya-sts/issues/1206)). **[docs/remote-pep.md](docs/remote-pep.md) is the full guide**: setting up iya-sts, choosing `central` or `local`, every configuration member, obligations, policy-change events, operating it and troubleshooting.

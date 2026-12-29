@@ -479,20 +479,22 @@ fn poll_stream_ends_the_named_sessions() {
     let j2 = stub.put(events::event("credential_change"), json!({"format": "complex", "user": {"format": "iss_sub", "iss": stub.url, "sub": "urn:uuid:bob"}}), Some(json!({"credential_type": "password", "change_type": "update"})), None, "", "");
     receiver.poll_once().unwrap();
     {
-        let ended = ended.lock().unwrap();
-        assert_eq!(ended.len(), 1);
-        assert_eq!(ended[0], vec!["L-a1".to_string()]);
+        // credential-change ends the person's sessions since #90.
+        let mut ended = ended.lock().unwrap().clone();
+        ended.sort();
+        assert_eq!(ended, vec![vec!["L-a1".to_string()], vec!["L-b1".to_string()]]);
     }
     let change = seen.lock().unwrap().iter().find(|event| event.jti == j2).cloned();
     let change = change.expect("credential change");
-    assert!(!change.ended);
+    assert!(change.ended);
     assert_eq!(change.sessions, vec!["L-b1".to_string()]);
+    receiver.track("L-b2", &login_of("bob", "IDP-B2"), None);
     let j3 = stub.put(events::event("account_disabled"), json!({"format": "iss_sub", "iss": stub.url, "sub": "urn:uuid:alice"}), None, None, "", "");
     receiver.poll_once().unwrap();
     {
         let ended = ended.lock().unwrap();
-        assert_eq!(ended.len(), 2);
-        assert_eq!(ended[1][0], "L-a2");
+        assert_eq!(ended.len(), 3);
+        assert_eq!(ended[2][0], "L-a2");
     }
     {
         let state = stub.state.lock().unwrap();
@@ -501,7 +503,7 @@ fn poll_stream_ends_the_named_sessions() {
     }
     stub.put(events::event("credential_compromise"), json!({"format": "email", "email": "BOB@example.com"}), Some(json!({"credential_type": "password"})), None, "", "");
     receiver.poll_once().unwrap();
-    assert_eq!(ended.lock().unwrap()[2][0], "L-b1");
+    assert_eq!(ended.lock().unwrap()[3][0], "L-b2");
     receiver.poll_once().unwrap();
     assert!(has(&stub.state.lock().unwrap().acked, &j3));
     let again = SignalsReceiver::new(&stub.url, Arc::new(|_, _| Ok(())), opts(Arc::new(MemLog { errors: Mutex::new(Vec::new()) }), None, 0)).unwrap();
@@ -735,4 +737,63 @@ fn subject_calls_are_skipped_without_endpoints_when_not_running_or_switched_off(
     stopped.untrack("L-f4");
     assert!(stub.subject_calls().is_empty(), "{:?}", stub.subject_calls());
     assert!(ReceiverOptions::default().add_subjects, "on by default");
+}
+
+/// Every event of `default_ending_events` ends exactly the sessions of the
+/// person it names (#90), and the index holds nothing in the clear.
+#[test]
+fn each_ending_event_ends_exactly_the_persons_sessions() {
+    let stub = Stub::new();
+    let ended: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let ended_for = ended.clone();
+    let index = MemorySessionIndex::new(0);
+    let log = Arc::new(MemLog { errors: Mutex::new(Vec::new()) });
+    let receiver = SignalsReceiver::new(&stub.url, Arc::new(move |ids, _| { ended_for.lock().unwrap().extend(ids.iter().cloned()); Ok(()) }), opts(log, Some(index.clone()), 0)).unwrap();
+    let _stop = Stop(receiver.clone());
+    receiver.start().unwrap();
+    receiver.stop();
+    for (n, kind) in events::default_ending_events().iter().enumerate() {
+        let person = format!("personmarker{n}x");
+        receiver.track(&format!("{person}-1"), &login_of(&person, &format!("IDP-{n}-1")), None);
+        receiver.track(&format!("{person}-2"), &login_of(&person, &format!("IDP-{n}-2")), None);
+        receiver.track(&format!("bystander-{n}"), &login_of(&format!("bystander-{n}"), &format!("IDP-B{n}")), None);
+        for raw in index.sealed_entries() {
+            assert!(!raw.contains(&person) && !raw.contains("bystander") && !raw.contains("IDP-"), "{raw}");
+        }
+        ended.lock().unwrap().clear();
+        stub.put(kind, json!({"format": "iss_sub", "iss": stub.url, "sub": format!("urn:uuid:{person}")}), None, None, "", "");
+        receiver.poll_once().unwrap();
+        let mut gone = ended.lock().unwrap().clone();
+        gone.sort();
+        assert_eq!(gone, vec![format!("{person}-1"), format!("{person}-2")], "{kind}");
+        assert!(index.contains(&format!("bystander-{n}")), "{kind}");
+    }
+    ended.lock().unwrap().clear();
+    receiver.track("kept-1", &login_of("kept", "IDP-K"), None);
+    stub.put(events::event("assurance_level_change"), json!({"format": "iss_sub", "iss": stub.url, "sub": "urn:uuid:kept"}), None, None, "", "");
+    receiver.poll_once().unwrap();
+    assert!(ended.lock().unwrap().is_empty());
+    assert!(index.contains("kept-1"));
+    let session = index.get("kept-1").unwrap();
+    assert!(!format!("{session:?}").contains("kept-1"), "the local session id is redacted");
+}
+
+/// The replay cache answers as before while it keys by HMAC (#90), and two
+/// threads racing on one assertion see it fresh exactly once.
+#[test]
+fn concurrency_the_replay_cache_admits_an_assertion_once() {
+    let cache = crate::replay::MemoryReplayCache::new(0);
+    let until = Utc::now().timestamp_millis() + 60_000;
+    let fresh = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut joins = Vec::new();
+    for _ in 0..8 {
+        let cache = cache.clone();
+        let fresh = fresh.clone();
+        joins.push(thread::spawn(move || {
+            if !cache.check_and_record("_assertion-1", until).unwrap() { fresh.fetch_add(1, Ordering::SeqCst); }
+        }));
+    }
+    for join in joins { join.join().unwrap(); }
+    assert_eq!(fresh.load(Ordering::SeqCst), 1);
+    assert!(!cache.check_and_record("_assertion-2", until).unwrap());
 }

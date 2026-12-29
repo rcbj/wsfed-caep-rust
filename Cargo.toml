@@ -48,8 +48,14 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 ureq = "3.5"
 url = "2"
 x509-parser = "0.18"
+# The token cache (src/token_cache.rs): keys and plaintexts wiped when dropped.
+zeroize = "1"
 # The embedded iya-sts PEP (the `pep` feature; iya-sts#1206).
 iya-pep = { version = "0.1.0", optional = true }
+
+# The token cache's opt-in hardening helper (setrlimit, prctl, mlockall).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 # The stub PDPs in the tests; the demo serves with its own bounded pool.
