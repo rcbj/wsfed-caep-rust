@@ -91,6 +91,7 @@ fn through_validate_token(file: &str) -> crate::error::WsFedError {
         decryption_key: None,
         clock_skew_ms: 0,
         want_assertions_encrypted: false,
+        allow_cbc_encryption: false,
         replay: &replay,
         now: None,
     };

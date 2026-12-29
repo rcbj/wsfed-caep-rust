@@ -18,6 +18,7 @@
 
 pub(crate) use bergshamra::c14n::C14nMode;
 use bergshamra::dsig::verify::verify_all_document_with_source;
+use bergshamra::crypto::keytransport::{self, KeyTransportAlgorithm as _, OaepParams};
 use bergshamra::keys::loader;
 use bergshamra::xml::{uppsala, NodeId, NodeSet};
 use bergshamra::{DsigContext, EncContext, Key, KeysManager, VerifyResult};
@@ -121,12 +122,28 @@ pub(crate) fn sign_template(template: &str, key: &RsaPrivateKey) -> Result<Strin
     bergshamra::sign(&ctx, template).map_err(|e| e.to_string())
 }
 
-/// Decrypts a document whose root is an `xenc:EncryptedData` (its
-/// EncryptedKey in its KeyInfo) with the relying party's RSA key, by
+/// Unwraps an RSA-OAEP content key by bergshamra (RSA blinded with the
+/// system RNG). `digest` and `mgf` are the policy's, already allow-listed;
+/// no OAEPparams label is ever passed. `None` is every failure.
+pub(crate) fn unwrap_oaep(key: &RsaPrivateKey, method: &str, digest: Option<&str>, mgf: Option<&str>, wrapped: &[u8]) -> Option<Vec<u8>> {
+    let private = rsa_key(key)?.software_key().ok()??;
+    let params = OaepParams { digest_uri: digest.map(str::to_string), mgf_uri: mgf.map(str::to_string), oaep_params: None };
+    keytransport::from_uri_with_params(method, params).ok()?.decrypt(&private, wrapped).ok()
+}
+
+/// Decrypts a document whose root is an `xenc:EncryptedData` without a
+/// KeyInfo, with a content key of exactly the cipher's length, by
 /// bergshamra. `None` is every failure.
-pub(crate) fn decrypt(xml: &str, key: &RsaPrivateKey) -> Option<Vec<u8>> {
+pub(crate) fn decrypt_with_content_key(xml: &str, content_key: &[u8]) -> Option<Vec<u8>> {
     let mut manager = KeysManager::new();
-    manager.add_key(rsa_key(key)?);
+    manager.add_key(loader::load_aes_key(content_key).ok()?);
     let ctx = EncContext::new(manager).with_disable_cipher_reference(true);
     bergshamra::decrypt_to_bytes(&ctx, xml).ok()
+}
+
+/// Standard base64 (an XML CipherValue, whitespace allowed).
+pub(crate) fn b64(text: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let compact: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD.decode(compact).ok()
 }

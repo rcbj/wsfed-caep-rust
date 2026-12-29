@@ -238,6 +238,7 @@ impl RelyingParty {
             decryption_key: self.config.private_key.as_ref(),
             clock_skew_ms: self.config.clock_skew_ms,
             want_assertions_encrypted: self.config.want_assertions_encrypted,
+            allow_cbc_encryption: self.config.allow_cbc_encryption,
             replay: &self.replay,
             now: None,
         })?;
