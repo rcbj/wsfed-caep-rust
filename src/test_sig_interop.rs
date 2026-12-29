@@ -301,7 +301,7 @@ fn a_token_with_too_many_signatures_is_refused() {
     let document = document_of(&vector);
     let junk = "<ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:SignedInfo/></ds:Signature>";
     let at = document.rfind("</").unwrap();
-    let crowded = format!("{}{}{}", &document[..at], junk.repeat(50), &document[at..]);
+    let crowded = format!("{}<x:Junk xmlns:x=\"urn:example:junk\">{}</x:Junk>{}", &document[..at], junk.repeat(50), &document[at..]);
     let cert = load_cert(vector["certificate_pem"].as_str().unwrap()).unwrap();
     let err = check_xml(&crowded, &[cert]).err().unwrap();
     assert_eq!(err.code, "signature", "{err}");
