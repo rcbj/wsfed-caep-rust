@@ -65,8 +65,9 @@ fn carries_id(doc: &uppsala::Document<'_>, id: NodeId, value: &str) -> bool {
 /// exclusive form), without that signature, taken from the node bergshamra
 /// resolved and verified; `None` means it does not verify.
 pub(crate) fn verify_enveloped(xml: &str, element_id: &str, certs: &[IdpCert], output: C14nMode, prefixes: &[String]) -> Option<String> {
-    let keys: Vec<Key> = certs.iter().filter(|cert| usable(cert)).filter_map(|cert| loader::load_x509_cert_der(&cert.der).ok()).collect();
+    let keys: Vec<Key> = certs.iter().filter(|cert| usable(cert)).filter_map(|cert| match loader::load_x509_cert_der(&cert.der) { Ok(k) => Some(k), Err(e) => { eprintln!("DEBUG-BERGSHAMRA cert load: {e}"); None } }).collect();
     if keys.is_empty() {
+        eprintln!("DEBUG-BERGSHAMRA no keys from {} certs", certs.len());
         return None;
     }
     let mut manager = KeysManager::new();
@@ -75,17 +76,18 @@ pub(crate) fn verify_enveloped(xml: &str, element_id: &str, certs: &[IdpCert], o
     for name in ID_ATTRIBUTES {
         ctx.add_id_attr(name);
     }
-    let doc = uppsala::parse(xml).ok()?;
+    let doc = match uppsala::parse(xml) { Ok(d) => d, Err(e) => { eprintln!("DEBUG-BERGSHAMRA parse: {e}"); return None; } };
     let mut elements = doc.descendants(doc.root()).into_iter().filter(|id| carries_id(&doc, *id, element_id));
     let Some(element) = elements.next() else {
         eprintln!("DEBUG-BERGSHAMRA no element {element_id}");
         return None;
     };
     if elements.next().is_some() {
+        eprintln!("DEBUG-BERGSHAMRA two elements");
         return None;
     }
     let signatures: Vec<NodeId> = doc.children(element).into_iter().filter(|id| is(&doc, *id, DS, "Signature")).collect();
-    let [signature] = signatures[..] else { return None };
+    let [signature] = signatures[..] else { eprintln!("DEBUG-BERGSHAMRA signatures {}", signatures.len()); return None };
     let results = match verify_all_document_with_source(&ctx, &doc, Some(xml)) {
         Ok(r) => r,
         Err(e) => {
@@ -106,6 +108,7 @@ pub(crate) fn verify_enveloped(xml: &str, element_id: &str, certs: &[IdpCert], o
         _ => false,
     });
     if !verified {
+        eprintln!("DEBUG-BERGSHAMRA not matched");
         return None;
     }
     let tree = if output.with_comments() { NodeSet::tree_with_comments(element, &doc) } else { NodeSet::tree_without_comments(element, &doc) };

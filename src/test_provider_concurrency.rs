@@ -32,7 +32,7 @@ fn keys_of(vector: &Value) -> Vec<Map<String, Value>> {
 
 #[test]
 fn standard_and_iya_algorithms_verify_and_decrypt_in_parallel() {
-    let jws: Vec<(String, Value)> = ["ES256", "RS256", "ML-DSA-44", "ML-DSA-65-ES256"].iter().map(|alg| (alg.to_string(), load(&format!("jws/{alg}.json")))).collect();
+    let jws: Vec<(String, Value)> = ["ES256", "RS256", "ML-DSA-44", "ML-DSA-65-ES256-draft07"].iter().map(|alg| (alg.to_string(), load(&format!("jws/{alg}.json")))).collect();
     let xml: Vec<Value> = ["rsa-sha256", "ecdsa-sha256", "ml-dsa-44"].iter().map(|m| load(&format!("xml/{m}.json"))).collect();
     let encrypted: Vec<String> = ["aes-256-gcm", "aes-128-cbc"].iter().map(|c| encrypt("<saml:Assertion xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_p\"/>", c, "oaep256", "none").unwrap()).collect();
     assert_eq!(cryptotable::provider(Kind::Jws, "ES256"), Some(Provider::Standard));
