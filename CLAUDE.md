@@ -84,7 +84,7 @@ README.md's `## Credentials` (same six headings in all four Rust libraries: the 
 
 ## Session and replay state (#90)
 
-`src/token_cache.rs` is shared word for word with oidc-caep-risc-rust, gnap-caep-risc-rust and saml2-sp-rust; change all four together. `ssf::session::MemorySessionIndex` is a `SealedIndex` (facets `person`, `email`, `idp_session`) with its API unchanged, Clone included. `MemoryReplayCache` keys by `SlotHasher` HMACs. `default_ending_events` added `credential_change`, `token_claims_change` and `identifier_changed`. `docs/token-cache.md` is the contract, and nothing here needs configuration.
+`src/token_cache.rs` is shared word for word with oidc-caep-risc-rust, gnap-caep-risc-rust and saml2-sp-rust; change all four together. `ssf::session::MemorySessionIndex` is a `SealedIndex` (facets `person`, `email`, `idp_session`) with its API unchanged, Clone included. `MemoryReplayCache` keys by `SlotHasher` HMACs. `default_ending_events` is unchanged (backwards compatibility); the extra events are an `end_on` opt-in. `docs/token-cache.md` is the contract, and nothing here needs configuration.
 
 ## Trust chain (`idpCa`)
 

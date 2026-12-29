@@ -46,11 +46,8 @@ pub fn default_events_requested() -> Vec<String> {
     ["session_revoked", "credential_change", "assurance_level_change", "token_claims_change", "account_disabled", "account_enabled", "account_purged", "credential_compromise", "sessions_revoked", "account_credential_change_required"].into_iter().map(|name| event(name).to_string()).collect()
 }
 
-/// The events that end the local sessions they are about (`end_on`).
-/// `credential-change`, `token-claims-change` and `identifier-changed` are
-/// here since #90: the session was signed in on what changed.
 pub fn default_ending_events() -> Vec<String> {
-    ["session_revoked", "credential_change", "token_claims_change", "account_disabled", "account_purged", "credential_compromise", "sessions_revoked", "identifier_changed"].into_iter().map(|name| event(name).to_string()).collect()
+    ["session_revoked", "account_disabled", "account_purged", "credential_compromise", "sessions_revoked"].into_iter().map(|name| event(name).to_string()).collect()
 }
 
 fn string_of(value: Option<&Value>) -> String {

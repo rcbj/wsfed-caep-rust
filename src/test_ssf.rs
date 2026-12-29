@@ -479,22 +479,20 @@ fn poll_stream_ends_the_named_sessions() {
     let j2 = stub.put(events::event("credential_change"), json!({"format": "complex", "user": {"format": "iss_sub", "iss": stub.url, "sub": "urn:uuid:bob"}}), Some(json!({"credential_type": "password", "change_type": "update"})), None, "", "");
     receiver.poll_once().unwrap();
     {
-        // credential-change ends the person's sessions since #90.
-        let mut ended = ended.lock().unwrap().clone();
-        ended.sort();
-        assert_eq!(ended, vec![vec!["L-a1".to_string()], vec!["L-b1".to_string()]]);
+        let ended = ended.lock().unwrap();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0], vec!["L-a1".to_string()]);
     }
     let change = seen.lock().unwrap().iter().find(|event| event.jti == j2).cloned();
     let change = change.expect("credential change");
-    assert!(change.ended);
+    assert!(!change.ended);
     assert_eq!(change.sessions, vec!["L-b1".to_string()]);
-    receiver.track("L-b2", &login_of("bob", "IDP-B2"), None);
     let j3 = stub.put(events::event("account_disabled"), json!({"format": "iss_sub", "iss": stub.url, "sub": "urn:uuid:alice"}), None, None, "", "");
     receiver.poll_once().unwrap();
     {
         let ended = ended.lock().unwrap();
-        assert_eq!(ended.len(), 3);
-        assert_eq!(ended[2][0], "L-a2");
+        assert_eq!(ended.len(), 2);
+        assert_eq!(ended[1][0], "L-a2");
     }
     {
         let state = stub.state.lock().unwrap();
@@ -503,7 +501,7 @@ fn poll_stream_ends_the_named_sessions() {
     }
     stub.put(events::event("credential_compromise"), json!({"format": "email", "email": "BOB@example.com"}), Some(json!({"credential_type": "password"})), None, "", "");
     receiver.poll_once().unwrap();
-    assert_eq!(ended.lock().unwrap()[3][0], "L-b2");
+    assert_eq!(ended.lock().unwrap()[2][0], "L-b1");
     receiver.poll_once().unwrap();
     assert!(has(&stub.state.lock().unwrap().acked, &j3));
     let again = SignalsReceiver::new(&stub.url, Arc::new(|_, _| Ok(())), opts(Arc::new(MemLog { errors: Mutex::new(Vec::new()) }), None, 0)).unwrap();
@@ -740,7 +738,8 @@ fn subject_calls_are_skipped_without_endpoints_when_not_running_or_switched_off(
 }
 
 /// Every event of `default_ending_events` ends exactly the sessions of the
-/// person it names (#90), and the index holds nothing in the clear.
+/// person it names (#90), the index holds nothing in the clear, and an event
+/// an application adds to `end_on` ends that person's sessions too.
 #[test]
 fn each_ending_event_ends_exactly_the_persons_sessions() {
     let stub = Stub::new();
@@ -774,6 +773,20 @@ fn each_ending_event_ends_exactly_the_persons_sessions() {
     receiver.poll_once().unwrap();
     assert!(ended.lock().unwrap().is_empty());
     assert!(index.contains("kept-1"));
+    assert!(!events::default_ending_events().contains(&events::event("credential_change").to_string()), "the default list is unchanged");
+    let opted: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let opted_for = opted.clone();
+    let mut end_on = events::default_ending_events();
+    end_on.extend(["credential_change", "token_claims_change", "identifier_changed"].map(|name| events::event(name).to_string()));
+    let options = ReceiverOptions { end_on: Some(end_on), ..opts(Arc::new(MemLog { errors: Mutex::new(Vec::new()) }), None, 0) };
+    let opted_rx = SignalsReceiver::new(&stub.url, Arc::new(move |ids, _| { opted_for.lock().unwrap().extend(ids.iter().cloned()); Ok(()) }), options).unwrap();
+    let _stop_opted = Stop(opted_rx.clone());
+    opted_rx.start().unwrap();
+    opted_rx.stop();
+    opted_rx.track("opted-1", &login_of("opted", "IDP-O"), None);
+    stub.put(events::event("credential_change"), json!({"format": "iss_sub", "iss": stub.url, "sub": "urn:uuid:opted"}), None, None, "", "");
+    opted_rx.poll_once().unwrap();
+    assert_eq!(opted.lock().unwrap().clone(), vec!["opted-1".to_string()]);
     let session = index.get("kept-1").unwrap();
     assert!(!format!("{session:?}").contains("kept-1"), "the local session id is redacted");
 }
