@@ -77,13 +77,23 @@ pub(crate) fn verify_enveloped(xml: &str, element_id: &str, certs: &[IdpCert], o
     }
     let doc = uppsala::parse(xml).ok()?;
     let mut elements = doc.descendants(doc.root()).into_iter().filter(|id| carries_id(&doc, *id, element_id));
-    let element = elements.next()?;
+    let Some(element) = elements.next() else {
+        eprintln!("DEBUG-BERGSHAMRA no element {element_id}");
+        return None;
+    };
     if elements.next().is_some() {
         return None;
     }
     let signatures: Vec<NodeId> = doc.children(element).into_iter().filter(|id| is(&doc, *id, DS, "Signature")).collect();
     let [signature] = signatures[..] else { return None };
-    let results = verify_all_document_with_source(&ctx, &doc, Some(xml)).ok()?;
+    let results = match verify_all_document_with_source(&ctx, &doc, Some(xml)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("DEBUG-BERGSHAMRA verify_all error: {e}");
+            return None;
+        }
+    };
+    eprintln!("DEBUG-BERGSHAMRA element={element:?} signature={signature:?} results={results:?}");
     let want_uri = format!("#{element_id}");
     let verified = results.iter().any(|result| match result {
         VerifyResult::Valid { signature_node, references, .. } => {
