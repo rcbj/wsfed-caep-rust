@@ -160,8 +160,11 @@ fn encrypted_data_xml(data: Node, encrypted_key: Node) -> String {
     out.push_str("<EncryptedData xmlns=\"");
     out.push_str(XENC);
     out.push('"');
+    // The caller has already read Type and puts the plaintext back itself, so
+    // bergshamra is handed opaque content: it then returns the decrypted
+    // octets exactly, never a document it rewrote around them.
     for attr in data.attributes() {
-        if attr.namespace().is_some() {
+        if attr.namespace().is_some() || matches!(attr.name(), "Type" | "MimeType") {
             continue;
         }
         out.push(' ');
@@ -170,7 +173,7 @@ fn encrypted_data_xml(data: Node, encrypted_key: Node) -> String {
         out.push_str(&xml::escape_xml(attr.value()));
         out.push('"');
     }
-    out.push('>');
+    out.push_str(" MimeType=\"application/octet-stream\">");
     for child in data.children().filter(|c| c.is_element()) {
         if xml::is_el(child, DS, "KeyInfo") {
             continue;
