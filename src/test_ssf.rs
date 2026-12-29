@@ -810,3 +810,29 @@ fn concurrency_the_replay_cache_admits_an_assertion_once() {
     assert_eq!(fresh.load(Ordering::SeqCst), 1);
     assert!(!cache.check_and_record("_assertion-2", until).unwrap());
 }
+
+/// An account-wide event that names `{user, session}` ends every session of
+/// the person; only CAEP session-revoked is narrowed to the session.
+#[test]
+fn an_account_wide_event_naming_a_session_ends_every_session_of_the_person() {
+    let stub = Stub::new();
+    let ended: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let ended_for = ended.clone();
+    let receiver = SignalsReceiver::new(&stub.url, Arc::new(move |ids, _| { ended_for.lock().unwrap().extend(ids.iter().cloned()); Ok(()) }), opts(Arc::new(MemLog { errors: Mutex::new(Vec::new()) }), None, 0)).unwrap();
+    let _stop = Stop(receiver.clone());
+    receiver.start().unwrap();
+    receiver.stop();
+    receiver.track("H-1", &login_of("hank", "IDP-H1"), None);
+    receiver.track("H-2", &login_of("hank", "IDP-H2"), None);
+    let subject = json!({"format": "complex", "user": {"format": "iss_sub", "iss": stub.url, "sub": "urn:uuid:hank"}, "session": {"format": "opaque", "id": "IDP-H1"}});
+    stub.put(events::event("session_revoked"), subject.clone(), None, None, "", "");
+    receiver.poll_once().unwrap();
+    assert_eq!(ended.lock().unwrap().clone(), vec!["H-1".to_string()], "session-revoked: the one session");
+    receiver.track("H-1", &login_of("hank", "IDP-H1"), None);
+    ended.lock().unwrap().clear();
+    stub.put(events::event("account_disabled"), subject, None, None, "", "");
+    receiver.poll_once().unwrap();
+    let mut gone = ended.lock().unwrap().clone();
+    gone.sort();
+    assert_eq!(gone, vec!["H-1".to_string(), "H-2".to_string()], "account-disabled: every session");
+}

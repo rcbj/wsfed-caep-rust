@@ -82,7 +82,8 @@ impl MemorySessionIndex {
     pub fn add(&self, mut session: Session) {
         if !session.email.is_empty() { session.email = session.email.to_ascii_lowercase(); }
         let facets = [("person", session.person.as_str()), ("email", session.email.as_str()), ("idp_session", session.idp_session.as_str())];
-        self.sealed.put(&session.local_id, &session.to_value(), &facets);
+        // The expiry lets the bound remove an expired session first.
+        self.sealed.put_until(&session.local_id, &session.to_value(), &facets, session.expires_at.map(|at| at.timestamp_millis()).filter(|at| *at > 0).map(|at| at as u64));
     }
 
     /// Whether `local_id` is tracked and not past its expiry.

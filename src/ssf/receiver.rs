@@ -689,16 +689,21 @@ impl SignalsReceiver {
 
     fn sessions_for(&self, event_type: &str, subject: &HashMap<String, String>) -> Vec<String> {
         if event_type == events::event("verification") || event_type == events::event("stream_updated") { return Vec::new(); }
+        let mut by_session = Vec::new();
         if let Some(idp_session) = subject.get("idp_session") {
             if !idp_session.is_empty() {
                 let person = subject.get("person").map(String::as_str).unwrap_or("");
                 let found = self.index.by_idp_session_of(idp_session, person);
-                if !found.is_empty() || event_type == events::event("session_revoked") { return found; }
+                // Only CAEP session-revoked is about one session; every other
+                // event naming `{user, session}` is about the whole account.
+                if event_type == events::event("session_revoked") { return found; }
+                by_session = found;
             }
         }
         if let Some(person) = subject.get("person") { if !person.is_empty() { return self.index.by_person(person); } }
         if let Some(email) = subject.get("email") { if !email.is_empty() { return self.index.by_email(email); } }
-        Vec::new()
+        // An account-wide event that names only a session: that session.
+        by_session
     }
 
     fn discover(&self) -> Result<Map<String, Value>> {
