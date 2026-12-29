@@ -67,3 +67,27 @@ fn standard_and_iya_algorithms_verify_and_decrypt_in_parallel() {
         handle.join().expect("a thread failed");
     }
 }
+
+/// Every decryption failure gives the one error: the content key does not
+/// unwrap (another key), the content key is the wrong length for the cipher,
+/// the content does not decrypt.
+#[test]
+fn every_decryption_failure_is_the_same_error() {
+    let plain = "<saml:Assertion xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_p\"/>";
+    let key = load_private_key(rp_key()).unwrap();
+    let other = load_private_key(crate::test_support::idp_key()).unwrap();
+    let run = |text: &str, key: &rsa::RsaPrivateKey| XmlDoc::parse(text, "the token").unwrap().with(|root| decrypt_element(root, key)).unwrap();
+    let gcm = encrypt(plain, "aes-256-gcm", "oaep256", "none").unwrap();
+    assert!(run(&gcm, &key).is_ok());
+    let wrong_key = run(&gcm, &other).unwrap_err();
+    let cbc = encrypt(plain, "aes-128-cbc", "oaep256", "none").unwrap();
+    assert!(run(&cbc, &key).is_ok());
+    let wrong_length = run(&cbc.replacen("xmlenc#aes128-cbc", "xmlenc#aes256-cbc", 1), &key).unwrap_err();
+    let at = gcm.rfind("</xenc:CipherValue>").unwrap() - 6;
+    let flipped = if &gcm[at..at + 1] == "A" { "B" } else { "A" };
+    let tampered = run(&format!("{}{}{}", &gcm[..at], flipped, &gcm[at + 1..]), &key).unwrap_err();
+    for err in [&wrong_length, &tampered] {
+        assert_eq!((err.code.as_str(), err.message.as_str()), (wrong_key.code.as_str(), wrong_key.message.as_str()));
+    }
+    assert_eq!(wrong_key.code, "decryption");
+}

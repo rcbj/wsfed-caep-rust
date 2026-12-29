@@ -46,11 +46,20 @@ fn prefixes_of(method: Option<Node>) -> Vec<String> {
     Vec::new()
 }
 
+/// The most ds:Signature elements a token may carry.
+const MAX_SIGNATURES: usize = 2;
+
 pub fn verify_signed(element: Node, certs: &[IdpCert], what: &str) -> Result<Option<String>> {
     let Some(sig_el) = xml::child(element, DS, "Signature")? else { return Ok(None) };
     let element_id = xml::attr(element, "ID").unwrap_or_default();
     if element_id.is_empty() {
         return Err(fail("signature", format!("{what} is signed but has no ID for the signature to refer to")));
+    }
+    // bergshamra verifies every ds:Signature in the document; a WS-Federation
+    // token carries at most MAX_SIGNATURES (the assertion's, and one beside it).
+    let all = element.document().descendants().filter(|n| xml::is_el(*n, DS, "Signature")).count();
+    if all > MAX_SIGNATURES {
+        return Err(fail("signature", format!("{what} is in a token with {all} signatures; at most {MAX_SIGNATURES} are accepted")));
     }
     let Some(signed_info) = xml::child(sig_el, DS, "SignedInfo")? else {
         return Err(fail("signature", format!("{what}'s signature has no SignedInfo")));
@@ -61,6 +70,12 @@ pub fn verify_signed(element: Node, certs: &[IdpCert], what: &str) -> Result<Opt
         return Err(fail("signature", format!("{what}'s signature uses the canonicalization {shown}, which is refused")));
     }
     let sig_method = algorithm_of(signed_info, "SignatureMethod");
+    // A SignatureMethod carries no parameters here: no HMAC output length,
+    // and post-quantum XML signatures require the empty context.
+    let methods = xml::children(signed_info, DS, "SignatureMethod");
+    if methods.len() != 1 || methods[0].children().any(|c| c.is_element()) {
+        return Err(fail("signature", format!("{what}'s SignatureMethod carries parameters, which are refused: post-quantum XML signatures require the empty context")));
+    }
     if !xmlsigalg::is_method(&sig_method) {
         let shown = if sig_method.is_empty() { "(none)".to_string() } else { sig_method };
         return Err(fail("signature", format!("{what}'s signature uses {shown}, which is refused (accepted: {XML_METHOD_NAMES}; SHA-1 is not)")));

@@ -52,7 +52,7 @@ fn usable(cert: &IdpCert) -> bool {
 }
 
 fn is(doc: &uppsala::Document<'_>, id: NodeId, ns: &str, name: &str) -> bool {
-    doc.element_qname_parts(id).is_some_and(|(_, n, l)| n.unwrap_or("") == ns && l == name)
+    doc.element_qname_parts(id).is_some_and(|(n, _, l)| n.unwrap_or("") == ns && l == name)
 }
 
 fn carries_id(doc: &uppsala::Document<'_>, id: NodeId, value: &str) -> bool {

@@ -281,3 +281,29 @@ fn base64url_segments_are_decoded_strictly() {
         assert!(verify_compact_jws(token, &bad).is_err(), "{alg}: a JWK with a non-canonical member verified");
     }
 }
+
+#[test]
+fn a_signature_method_with_parameters_is_refused() {
+    let vector = load("xml/ml-dsa-44.json");
+    let document = document_of(&vector);
+    let uri = vector["method_uri"].as_str().unwrap();
+    let with_context = document.replacen(&format!("Algorithm=\"{uri}\"/>"), &format!("Algorithm=\"{uri}\"><x:MLDSAContextString xmlns:x=\"http://www.aleksey.com/xmlsec/2025/12/xmldsig-more#\">AAAA</x:MLDSAContextString></ds:SignatureMethod>"), 1);
+    assert_ne!(with_context, document, "the vector's SignatureMethod is not self-closing");
+    let cert = load_cert(vector["certificate_pem"].as_str().unwrap()).unwrap();
+    let err = check_xml(&with_context, &[cert]).err().unwrap();
+    assert_eq!(err.code, "signature", "{err}");
+    assert!(err.message.contains("empty context"), "{err}");
+}
+
+#[test]
+fn a_token_with_too_many_signatures_is_refused() {
+    let vector = load("xml/rsa-sha256.json");
+    let document = document_of(&vector);
+    let junk = "<ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:SignedInfo/></ds:Signature>";
+    let at = document.rfind("</").unwrap();
+    let crowded = format!("{}{}{}", &document[..at], junk.repeat(50), &document[at..]);
+    let cert = load_cert(vector["certificate_pem"].as_str().unwrap()).unwrap();
+    let err = check_xml(&crowded, &[cert]).err().unwrap();
+    assert_eq!(err.code, "signature", "{err}");
+    assert!(err.message.contains("at most"), "{err}");
+}
