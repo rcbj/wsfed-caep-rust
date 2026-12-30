@@ -168,10 +168,10 @@ fn plain_http_to_loopback_still_works() {
         assert!(!err.message.contains(REFUSED), "{}", err.message);
         assert!(stub.hits.load(Ordering::SeqCst) > before, "the transmitter on {host} was not reached");
     }
-    assert!(is_loopback_host(&url::Host::parse("[::1]").unwrap()));
-    assert!(is_loopback_host(&url::Host::parse("127.200.0.9").unwrap()));
-    assert!(!is_loopback_host(&url::Host::parse("127.0.0.1.example.com").unwrap()));
-    assert!(!is_loopback_host(&url::Host::parse("0.0.0.0").unwrap()));
+    assert!(is_loopback_host(&crate::http_url::Host::parse("[::1]").unwrap()));
+    assert!(is_loopback_host(&crate::http_url::Host::parse("127.200.0.9").unwrap()));
+    assert!(!is_loopback_host(&crate::http_url::Host::parse("127.0.0.1.example.com").unwrap()));
+    assert!(!is_loopback_host(&crate::http_url::Host::parse("0.0.0.0").unwrap()));
 }
 
 #[test]
@@ -181,5 +181,26 @@ fn https_to_an_unreachable_host_is_a_connection_error_not_this_refusal() {
     for err in [party(&format!("{https}/md")).map(|_| ()).unwrap_err(), receiver(&https).unwrap_err()] {
         assert!(!err.message.contains(REFUSED), "{}", err.message);
         assert!(err.message.starts_with(&https), "{}", err.message);
+    }
+}
+
+/// ureq is given HttpUrl's serialization, and only when http::Uri reads the
+/// same scheme, host and port from it. A URL with userinfo is refused before
+/// anything is dialled, in https as in http, and the refusal never shows it.
+#[test]
+fn send_dials_the_serialization_and_refuses_userinfo() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for raw in [format!("https://user:s3cret@127.0.0.1:{port}/"), format!("http://user:s3cret@127.0.0.1:{port}/"), format!("https://@127.0.0.1:{port}/")] {
+        let err = crate::httpclient::send(&raw, "GET", &[], None, None, "test").err().unwrap_or_else(|| panic!("{raw} was sent"));
+        let text = format!("{err}");
+        assert!(text.contains("refused") && !text.contains("s3cret"), "{raw}: {text}");
+    }
+    assert!(listener.accept().is_err(), "no connection was opened");
+    for raw in ["https://Example.COM:443/a/../b?q=1#f", "http://[::1]:8080/x", "https://[2001:DB8::1]/", "https://example.com/caf\u{e9}?x=\u{e9}", "http://127.0.0.1:3000/cb"] {
+        let parsed = crate::http_url::HttpUrl::parse(raw).unwrap();
+        let uri = crate::httpclient::dialled_uri(&parsed, "test").unwrap_or_else(|err| panic!("{raw}: {err}"));
+        assert_eq!(uri.port_u16().unwrap_or(if parsed.scheme() == "https" { 443 } else { 80 }), parsed.port_or_default(), "{raw}");
     }
 }
