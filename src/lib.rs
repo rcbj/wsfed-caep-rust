@@ -20,6 +20,7 @@ pub mod sigalg;
 pub mod ssf;
 mod tlsprovider;
 pub mod token;
+pub mod token_cache;
 pub mod x509util;
 pub mod xml;
 mod xmlprovider;

@@ -96,7 +96,8 @@ pub fn subject_of(sub_id: &Value, issuer: &str) -> HashMap<String, String> {
         return out;
     }
     let one = simple_subject(Some(sub_id), issuer);
-    if let Some(sub) = one.get("sub") { if !sub.is_empty() { out.insert("person".to_string(), sub.clone()); } }
+    // A bare opaque subject is the person's sub.
+    if let Some(sub) = one.get("sub").filter(|sub| !sub.is_empty()).or_else(|| one.get("opaque").filter(|id| !id.is_empty())) { out.insert("person".to_string(), sub.clone()); }
     if let Some(email) = one.get("email") { if !email.is_empty() { out.insert("email".to_string(), email.clone()); } }
     out
 }
