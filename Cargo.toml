@@ -55,7 +55,7 @@ josekit = { version = "=0.11.1", default-features = false, features = ["aes-cbc-
 x509-parser = "0.18"
 # The token cache (src/token_cache.rs): its entries are sealed with
 # AES-256-GCM, and keys and plaintexts wiped when dropped.
-aes-gcm = "0.11"
+aes-gcm = { version = "0.11", features = ["zeroize"] }
 zeroize = "1"
 # The embedded iya-sts PEP (the `pep` feature; iya-sts#1206).
 iya-pep = { version = "0.1.0", optional = true }
