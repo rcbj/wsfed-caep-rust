@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -98,7 +98,13 @@ fn key_der(pem: &str) -> PrivateKeyDer<'static> {
 /// GET /tls/server-certificate answers the chain or 404. GET /metadata answers
 /// the stub identity provider's metadata.
 fn serve_tls(chain: &Chain, published: bool) -> String {
-    let config = ServerConfig::builder_with_provider(crate::tlsprovider::provider())
+    serve_tls_on(chain, published, crate::tlsprovider::provider(), Arc::new(Mutex::new(Vec::new())))
+}
+
+/// `serve_tls` on the given provider, recording the key-exchange group of
+/// every handshake in `groups`.
+fn serve_tls_on(chain: &Chain, published: bool, provider: Arc<rustls::crypto::CryptoProvider>, groups: Arc<Mutex<Vec<rustls::NamedGroup>>>) -> String {
+    let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("protocol versions")
         .with_no_client_auth()
@@ -115,6 +121,7 @@ fn serve_tls(chain: &Chain, published: bool) -> String {
             let config = config.clone();
             let chain_pem = chain_pem.clone();
             let metadata = metadata.clone();
+            let groups = groups.clone();
             thread::spawn(move || {
                 let Ok(connection) = ServerConnection::new(config) else { return };
                 let mut tls = StreamOwned::new(connection, stream);
@@ -125,6 +132,9 @@ fn serve_tls(chain: &Chain, published: bool) -> String {
                         Ok(0) | Err(_) => return,
                         Ok(n) => request.extend_from_slice(&buffer[..n]),
                     }
+                }
+                if let Some(group) = tls.conn.negotiated_key_exchange_group() {
+                    groups.lock().unwrap().push(group.name());
                 }
                 let text = String::from_utf8_lossy(&request);
                 let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
@@ -217,4 +227,29 @@ fn the_library_trusts_the_whole_chain_in_idp_ca() {
     std::fs::write(dir.join("generated").join("idp-ca.pem"), &chain.leaf).unwrap();
     assert!(RelyingParty::create(&map, &dir).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The library offers X25519MLKEM768 first, so a server on the same provider
+/// settles on it; a server that has only X25519 is still reached, on X25519.
+#[test]
+fn the_hybrid_key_exchange_is_preferred_and_x25519_still_reaches_a_classical_server() {
+    use crate::httpclient::{send, TlsMaterial};
+    let dir = scratch("kx");
+    let chain = chain(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    let material = TlsMaterial { ca: Some(chain.pem.clone()), cert: None, key: None };
+
+    let hybrid = Arc::new(Mutex::new(Vec::new()));
+    let origin = serve_tls_on(&chain, true, crate::tlsprovider::provider(), hybrid.clone());
+    let answer = send(&format!("{origin}/metadata"), "GET", &[], None, Some(&material), "test").expect("hybrid server");
+    assert_eq!(answer.status, 200);
+    assert_eq!(hybrid.lock().unwrap().as_slice(), &[rustls::NamedGroup::X25519MLKEM768]);
+
+    let mut classical = rustls::crypto::aws_lc_rs::default_provider();
+    classical.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519];
+    let x25519 = Arc::new(Mutex::new(Vec::new()));
+    let origin = serve_tls_on(&chain, true, Arc::new(classical), x25519.clone());
+    let answer = send(&format!("{origin}/metadata"), "GET", &[], None, Some(&material), "test").expect("X25519-only server");
+    assert_eq!(answer.status, 200);
+    assert_eq!(x25519.lock().unwrap().as_slice(), &[rustls::NamedGroup::X25519]);
 }

@@ -42,9 +42,11 @@ pub fn send(url: &str, method: &str, headers: &[(&str, &str)], body: Option<&str
         .http_status_as_error(false);
     // Every https connection is on this library's provider
     // (tlsprovider.rs), whatever the process default is.
-    let empty = TlsMaterial { ca: None, cert: None, key: None };
-    let tls_config = tls_config(tls.unwrap_or(&empty)).map_err(|err| fail(code, format!("{url}: {err}")))?;
-    config = config.tls_config(tls_config);
+    if url.starts_with("https://") {
+        let empty = TlsMaterial { ca: None, cert: None, key: None };
+        let tls_config = tls_config(tls.unwrap_or(&empty)).map_err(|err| fail(code, format!("{url}: {err}")))?;
+        config = config.tls_config(tls_config);
+    }
     let agent: ureq::Agent = config.build().into();
     let mut builder = ureq::http::Request::builder().method(method).uri(url);
     for (name, value) in headers {
