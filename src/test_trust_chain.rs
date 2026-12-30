@@ -98,7 +98,9 @@ fn key_der(pem: &str) -> PrivateKeyDer<'static> {
 /// GET /tls/server-certificate answers the chain or 404. GET /metadata answers
 /// the stub identity provider's metadata.
 fn serve_tls(chain: &Chain, published: bool) -> String {
-    let config = ServerConfig::builder()
+    let config = ServerConfig::builder_with_provider(crate::tlsprovider::provider())
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
         .with_no_client_auth()
         .with_single_cert(ders(&chain.pem), key_der(&chain.leaf_key))
         .expect("server config");

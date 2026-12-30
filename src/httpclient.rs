@@ -40,14 +40,11 @@ pub fn send(url: &str, method: &str, headers: &[(&str, &str)], body: Option<&str
         .timeout_global(Some(Duration::from_secs(15)))
         .max_redirects(0)
         .http_status_as_error(false);
-    if url.starts_with("https://") {
-        if let Some(material) = tls {
-            if material.ca.as_deref().is_some_and(|ca| !ca.is_empty()) || material.cert.as_deref().is_some_and(|cert| !cert.is_empty()) {
-                let tls_config = tls_config(material).map_err(|err| fail(code, format!("{url}: {err}")))?;
-                config = config.tls_config(tls_config);
-            }
-        }
-    }
+    // Every https connection is on this library's provider
+    // (tlsprovider.rs), whatever the process default is.
+    let empty = TlsMaterial { ca: None, cert: None, key: None };
+    let tls_config = tls_config(tls.unwrap_or(&empty)).map_err(|err| fail(code, format!("{url}: {err}")))?;
+    config = config.tls_config(tls_config);
     let agent: ureq::Agent = config.build().into();
     let mut builder = ureq::http::Request::builder().method(method).uri(url);
     for (name, value) in headers {
@@ -142,7 +139,9 @@ fn pem_ders(pem_text: &str) -> std::result::Result<Vec<CertificateDer<'static>>,
 /// when both the chain and the key are present. Either one empty leaves the
 /// default roots and no client identity, which is what an empty connector was.
 fn tls_config(material: &TlsMaterial) -> std::result::Result<ureq::tls::TlsConfig, String> {
-    let mut builder = ureq::tls::TlsConfig::builder();
+    let mut builder = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(crate::tlsprovider::provider());
     if let Some(ca) = material.ca.as_deref() {
         if !ca.is_empty() {
             let certs = ureq_certs(&pem_ders(ca)?);
@@ -201,7 +200,10 @@ pub(crate) fn client_identity_problem(cert: &str, key: &str) -> Option<String> {
         Ok(value) => value,
         Err(err) => return Some(err),
     };
-    let builder = ClientConfig::builder().with_root_certificates(RootCertStore::empty());
+    let builder = match ClientConfig::builder_with_provider(crate::tlsprovider::provider()).with_safe_default_protocol_versions() {
+        Ok(builder) => builder.with_root_certificates(RootCertStore::empty()),
+        Err(err) => return Some(err.to_string()),
+    };
     builder.with_client_auth_cert(certs, key_der).err().map(|err| err.to_string())
 }
 
