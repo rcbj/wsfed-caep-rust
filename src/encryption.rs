@@ -140,8 +140,9 @@ pub fn decrypt_element(encrypted: Node, key: &RsaPrivateKey, allow_cbc: bool) ->
     let plain = xmlprovider::decrypt_with_content_key(&encrypted_data_xml(data), &content).ok_or_else(failed)?;
     let plain = String::from_utf8(plain).map_err(|_| failed())?;
     // The decrypted element is put back as it is; a document of its own (an
-    // XML declaration) is not an element.
-    if plain.trim_start().starts_with("<?xml") {
+    // XML declaration, or a byte order mark) is not an element.
+    let start = plain.trim_start();
+    if start.starts_with('\u{FEFF}') || start.starts_with("<?xml") {
         return Err(failed());
     }
     Ok(plain)

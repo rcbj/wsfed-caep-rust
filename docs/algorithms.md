@@ -91,12 +91,32 @@ The library performs no encryption. It decrypts what an identity provider encryp
 | `saml:EncryptedID` in the Subject | as above | as above | as above | as above |
 | `saml:EncryptedAttribute` in an AttributeStatement | as above | as above | as above | as above |
 
-Every decryption failure after these checks (a key that does not unwrap, a content key of another length, content that does not decrypt, is not UTF-8 or is not XML) is the one error, `the content could not be decrypted`.
+Every decryption failure after these checks (a key that does not unwrap, a content key of another length, content that does not decrypt, is not UTF-8, starts with a byte order mark or an XML declaration, or is not XML) is the one error, `the content could not be decrypted`.
 
 The decrypted assertion must still carry a valid signature from the identity provider (*Verified*); decryption never stands in for it.
 
 **Encryption keys in metadata.** With a `certificate`, `write_rp_metadata` (`src/metadata.rs`) publishes it in `<md:KeyDescriptor use="encryption">` with these `md:EncryptionMethod`s, in order: `http://www.w3.org/2009/xmlenc11#aes256-gcm`, `http://www.w3.org/2009/xmlenc11#aes128-gcm`, `http://www.w3.org/2009/xmlenc11#rsa-oaep`, `http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p`. AES-192-GCM and the CBC ciphers are accepted but not advertised. The identity provider's own encryption keys are not read.
 
-**Cargo features.** Every algorithm above is always compiled in; no feature gates XML decryption or verification, which are bergshamra 0.12.3's (with kryptering 0.8.3 underneath: `rsa` 0.10 with OAEP, `aes`, `aes-gcm`, `aes-kw`, `cbc`, `sha1`, `sha2`). The features `pep` and `local` only add the embedded PEP and its `ES256`/`RS256` signing.
+**Cargo features.** Every algorithm above is always compiled in; no feature gates XML decryption or verification, which are bergshamra 0.12.3's (with kryptering 0.8.3 underneath). The features `pep` and `local` only add the embedded PEP and its `ES256`/`RS256` signing.
+
+**What the standard libraries bring.** bergshamra 0.12.3 and josekit 0.11.1 add these crates to `Cargo.lock`:
+
+- **The libraries themselves:** bergshamra with bergshamra-c14n, -core, -crypto, -dsig, -enc, -keys, -pkcs12, -transforms and -xml; uppsala 0.12.4; kryptering 0.8.3; josekit.
+- **The algorithms they carry, used or not here:**
+  - curves and signatures: ed448-goldilocks-plus 0.18.2, x25519-dalek 3, x448 0.14.0-pre.12 (a pre-release, from kryptering, for X448 key agreement, which this crate does not use), bp256/bp384, dsa
+  - key encapsulation: ml-kem 0.3, kem
+  - hashes and ciphers: des, md-5, ripemd, salsa20, aes-kw
+  - key derivation and PKCS: hkdf, scrypt, pbkdf2, pkcs5
+- **Certificates and messages:** x509-cert 0.2.5, cms, tsp-ltv, der_derive, flagset, tls_codec, yasna.
+- **Support crates:** anyhow, jiff, num-bigint-dig, num-iter, rand_chacha, bitvec, bit-vec and their helpers.
+
+Beside the versions this crate already used, they also bring older ones:
+
+- const-oid 0.9, der 0.7, spki 0.7, pem-rfc7468 0.7
+- sha3 0.11 and 0.12
+- rand 0.9 and rand_core 0.9
+- getrandom 0.3, r-efi 5
+
+They also raise crypto-bigint to 0.7.12, keccak to 0.2.4 and cpufeatures to 0.3.2. `aes`, `aes-gcm`, `cbc` and `cipher` are only dev-dependencies of this crate: the tests use them to encrypt by hand what the library decrypts.
 
 **Other cryptography.** Sign-in request ids (the `id` in `wctx`): 20 octets from `rand::random` (the thread-local CSPRNG, seeded by the OS), hex. Replay cache (`replay::MemoryReplayCache`): assertion ids kept verbatim, not hashed. `generate-keys`: the subject and authority key identifiers are the SHA-1 of the PKCS#1 public key (an identifier, not a security function); certificate serials are 16 random octets. The PEP's keys are compared by JWK thumbprint (RFC 7638, SHA-256). No PKCE, no session cookie and no state MAC: the session is the application's.
