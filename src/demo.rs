@@ -12,6 +12,7 @@
 
 use crate::config::parse_object;
 use crate::error::Result;
+use crate::http_url::{form_decode, HttpUrl};
 use crate::names::{DS, XENC};
 use crate::relying_party::{LoginOptions, ReplyBody, ReplyRequest, RelyingParty};
 use crate::ssf::{events, ReceiverOptions, SignalEvent, SignalsReceiver, TlsConfig};
@@ -92,7 +93,7 @@ pub struct App {
 impl App {
     pub fn new(rp: RelyingParty, receiver: Option<Arc<SignalsReceiver>>) -> Self {
         let secret: [u8; 32] = rand::random();
-        let reply = url::Url::parse(&rp.config.reply_url).ok();
+        let reply = HttpUrl::parse(&rp.config.reply_url).ok();
         let path = reply.as_ref().map(|item| item.path().to_string()).filter(|item| !item.is_empty()).unwrap_or_else(|| "/wsfed".to_string());
         let secure = if reply.as_ref().is_some_and(|item| item.scheme() == "https") { "; Secure".to_string() } else { String::new() };
         Self {
@@ -261,7 +262,7 @@ impl App {
             let next = who.relay_state.clone().filter(|value| value.starts_with('/') && !value.starts_with("//")).unwrap_or_else(|| "/".to_string());
             // The response itself is not kept: only its fingerprint and the
             // facts the Session tab shows.
-            let wresult = url::form_urlencoded::parse(form.as_bytes()).find(|(k, _)| k == "wresult").map(|(_, v)| v.into_owned()).unwrap_or_default();
+            let wresult = form_decode(&form).into_iter().find(|(k, _)| k == "wresult").map(|(_, v)| v).unwrap_or_default();
             self.facts.lock().unwrap().insert(session_id.clone(), token_facts(&wresult, &self.rp));
             // Kept first, then tracked: an ending event that arrives once the
             // session is tracked finds it here to end.
@@ -707,7 +708,7 @@ pub(crate) fn session_panes(rp: &RelyingParty, login: &Login, facts: Option<&Tok
     } else {
         "the identity provider and the transmitter are verified against the system's roots"
     };
-    let cookie = if url::Url::parse(&config.reply_url).is_ok_and(|u| u.scheme() == "https") { "; Secure" } else { "" };
+    let cookie = if HttpUrl::parse(&config.reply_url).is_ok_and(|u| u.scheme() == "https") { "; Secure" } else { "" };
     let signals = match tracked {
         Some(true) => format!("{stream}; this session is tracked: an ending CAEP or RISC event ends it"),
         Some(false) => format!("{stream}; this session is not tracked"),
@@ -897,7 +898,7 @@ fn cookies(header: &str) -> HashMap<String, String> {
 /// One query parameter of a request target, decoded, or empty.
 pub(crate) fn query_param(target: &str, name: &str) -> String {
     let query = target.split_once('?').map(|(_, q)| q).unwrap_or("");
-    url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == name).map(|(_, v)| v.into_owned()).unwrap_or_default()
+    form_decode(query).into_iter().find(|(k, _)| k == name).map(|(_, v)| v).unwrap_or_default()
 }
 
 /// The embedded PEP's `Status` as JSON (`GET /pep-status`), every time in
@@ -1178,11 +1179,11 @@ fn loopback(host: &str) -> bool {
 }
 
 pub fn on_port(raw: &str, port: u16) -> String {
-    let Ok(mut parsed) = url::Url::parse(raw) else { return raw.to_string() };
-    let host = parsed.host_str().unwrap_or("").trim_matches(|ch| ch == '[' || ch == ']').to_string();
+    let Ok(mut parsed) = HttpUrl::parse(raw) else { return raw.to_string() };
+    let host = parsed.host_str().trim_matches(|ch| ch == '[' || ch == ']').to_string();
     if host.is_empty() || !loopback(&host) { return raw.to_string(); }
     if host.contains(':') {
-        let _ = parsed.set_host(Some(&host));
+        let _ = parsed.set_host(&host);
         let _ = parsed.set_port(Some(port));
         return format!("{}://[{host}]:{port}{}", parsed.scheme(), path_query(&parsed));
     }
@@ -1190,7 +1191,7 @@ pub fn on_port(raw: &str, port: u16) -> String {
     parsed.to_string()
 }
 
-fn path_query(parsed: &url::Url) -> String {
+fn path_query(parsed: &HttpUrl) -> String {
     let mut out = parsed.path().to_string();
     if let Some(query) = parsed.query() { out.push('?'); out.push_str(query); }
     if let Some(fragment) = parsed.fragment() { out.push('#'); out.push_str(fragment); }
@@ -1207,16 +1208,16 @@ pub fn endpoints_for(realm: &str, reply: &str, public: &str, given: bool, port: 
 
 fn move_origin(value: &str, public: &str) -> String {
     let public = public.trim_end_matches('/');
-    let Ok(base) = url::Url::parse(&format!("{public}/")) else { return value.to_string() };
-    let Ok(mut next) = url::Url::parse(value) else { return value.to_string() };
-    let host = base.host_str().unwrap_or("");
+    let Ok(base) = HttpUrl::parse(&format!("{public}/")) else { return value.to_string() };
+    let Ok(mut next) = HttpUrl::parse(value) else { return value.to_string() };
+    let host = base.host_str();
     if next.set_scheme(base.scheme()).is_err() { return value.to_string(); }
     if host.contains(':') {
-        let _ = next.set_host(Some(host));
+        let _ = next.set_host(host);
         let _ = next.set_port(base.port());
         return format!("{}://[{host}]{}{}", next.scheme(), base.port().map(|port| format!(":{port}")).unwrap_or_default(), path_query(&next));
     }
-    let _ = next.set_host(Some(host));
+    let _ = next.set_host(host);
     let _ = next.set_port(base.port());
     next.to_string()
 }

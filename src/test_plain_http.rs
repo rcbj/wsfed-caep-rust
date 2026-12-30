@@ -168,10 +168,10 @@ fn plain_http_to_loopback_still_works() {
         assert!(!err.message.contains(REFUSED), "{}", err.message);
         assert!(stub.hits.load(Ordering::SeqCst) > before, "the transmitter on {host} was not reached");
     }
-    assert!(is_loopback_host(&url::Host::parse("[::1]").unwrap()));
-    assert!(is_loopback_host(&url::Host::parse("127.200.0.9").unwrap()));
-    assert!(!is_loopback_host(&url::Host::parse("127.0.0.1.example.com").unwrap()));
-    assert!(!is_loopback_host(&url::Host::parse("0.0.0.0").unwrap()));
+    assert!(is_loopback_host(&crate::http_url::Host::parse("[::1]").unwrap()));
+    assert!(is_loopback_host(&crate::http_url::Host::parse("127.200.0.9").unwrap()));
+    assert!(!is_loopback_host(&crate::http_url::Host::parse("127.0.0.1.example.com").unwrap()));
+    assert!(!is_loopback_host(&crate::http_url::Host::parse("0.0.0.0").unwrap()));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::error::{fail, Result};
+use crate::http_url::{without_userinfo, Host, HttpUrl};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, RootCertStore};
 use std::io::Read;
@@ -99,30 +100,29 @@ pub(crate) fn refuse_unsafe_characters(url: &str, code: &str) -> Result<()> {
 /// Refuses a plain http URL unless it names a loopback host: 127.0.0.0/8,
 /// ::1 or the name localhost, where the bytes never leave the machine. A URL
 /// with userinfo is never loopback, so "http://localhost:80@host/" cannot pass
-/// as localhost. The URL is parsed with the parser ureq dials with, and no
-/// name is resolved. The message names the scheme and host[:port] only: never
-/// userinfo, path, query or a secret.
+/// as localhost: it is read as the host after the last `@`, as the WHATWG
+/// parser ureq dials with reads it. The URL is parsed with src/http_url.rs,
+/// and no name is resolved. The message names the scheme and host[:port]
+/// only: never userinfo, path, query or a secret.
 pub(crate) fn refuse_plain_http_off_loopback(url: &str, code: &str) -> Result<()> {
     if !url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://")) { return Ok(()); }
-    let Ok(parsed) = url::Url::parse(url) else {
+    let (bare, userinfo) = match without_userinfo(url) {
+        Some(bare) => (bare, true),
+        None => (url.to_string(), false),
+    };
+    let Ok(parsed) = HttpUrl::parse(&bare) else {
         return Err(fail(code, "a plain http URL that cannot be parsed is refused; use https"));
     };
-    let userinfo = !parsed.username().is_empty() || parsed.password().is_some();
-    if !userinfo && parsed.host().is_some_and(|host| is_loopback_host(&host)) { return Ok(()); }
-    let shown = match (parsed.host_str(), parsed.port()) {
-        (Some(host), Some(port)) => format!("{host}:{port}"),
-        (Some(host), None) => host.to_string(),
-        (None, _) => "(no host)".to_string(),
+    if !userinfo && is_loopback_host(parsed.host()) { return Ok(()); }
+    let shown = match parsed.port() {
+        Some(port) => format!("{}:{port}", parsed.host_str()),
+        None => parsed.host_str().to_string(),
     };
     Err(fail(code, format!("http://{shown} is refused: plain http is allowed only to a loopback host (127.0.0.0/8, ::1, localhost); use https")))
 }
 
-pub(crate) fn is_loopback_host<S: AsRef<str>>(host: &url::Host<S>) -> bool {
-    match host {
-        url::Host::Domain(name) => name.as_ref().eq_ignore_ascii_case("localhost"),
-        url::Host::Ipv4(address) => address.is_loopback(),
-        url::Host::Ipv6(address) => address.is_loopback(),
-    }
+pub(crate) fn is_loopback_host(host: &Host) -> bool {
+    host.is_loopback()
 }
 
 fn pem_ders(pem_text: &str) -> std::result::Result<Vec<CertificateDer<'static>>, String> {

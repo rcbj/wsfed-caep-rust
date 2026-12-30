@@ -8,6 +8,7 @@ pub mod demo;
 pub mod encryption;
 pub mod error;
 pub mod httpclient;
+mod http_url;
 mod joseprovider;
 pub mod metadata;
 pub mod names;
