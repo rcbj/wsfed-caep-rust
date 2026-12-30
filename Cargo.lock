@@ -1374,7 +1374,6 @@ dependencies = [
  "elliptic-curve",
  "primeorder",
  "sha2",
- "signature",
  "wnaf",
 ]
 
@@ -3007,11 +3006,7 @@ dependencies = [
  "hmac",
  "iya-pep",
  "josekit",
- "k256",
  "ml-dsa",
- "p256",
- "p384",
- "p521",
  "pem",
  "rand 0.10.5",
  "rsa",

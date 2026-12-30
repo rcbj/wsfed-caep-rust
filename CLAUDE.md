@@ -105,4 +105,4 @@ The same README section's *Signed by the library* and the README's [Encryption a
 - rcbj/iya-sts#2692: iya-sts's ECDSA XML signatures omit the exc-c14n Transform, so an ECDSA assertion inside an RSTR (always, in WS-Federation) fails its digest. `an_ecdsa_assertion_inside_a_response_is_canonicalized_inclusively` holds this. Do not "fix" it by assuming exclusive.
 - In `validate_token`, the exclusive-c14n assertions in an RSTR pass the signature, and a later claim check refuses them.
 - The wire formats come from `sig-interop-vectors/SPEC.md`. Never read iya-sts source: it is BUSL-1.1.
-- `ed448-goldilocks` is pinned `=0.14.0-pre.15`: a pre-release, but the only Ed448 crate on the signature 3 generation. ECDSA accepts a high `s`, because k256 alone would refuse it.
+- `ed448-goldilocks` is pinned `=0.14.0-pre.15`: a pre-release, but the only Ed448 crate on the signature 3 generation. ECDSA accepts a high `s` (josekit normalizes it for ES256K).
