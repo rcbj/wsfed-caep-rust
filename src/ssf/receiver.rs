@@ -650,7 +650,7 @@ impl SignalsReceiver {
         for (event_type, body) in events {
             let sub = if payload.get("sub_id").is_some() { payload.get("sub_id").cloned().unwrap_or(Value::Null) } else { body.get("subject").cloned().unwrap_or(Value::Null) };
             let subject = subject_of(&sub, &issuer);
-            let sessions = self.sessions_for(&event_type, &subject);
+            let sessions = self.signed_in_by(self.sessions_for(&event_type, &subject), payload.get("iat").and_then(|value| value.as_f64()));
             let mut ended = self.end_on.iter().any(|item| item == &event_type) && !sessions.is_empty();
             let mut event = SignalEvent {
                 event_type: event_type.clone(),
@@ -702,9 +702,34 @@ impl SignalsReceiver {
         }
         if let Some(person) = subject.get("person") { if !person.is_empty() { return self.index.by_person(person); } }
         if let Some(email) = subject.get("email") { if !email.is_empty() { return self.index.by_email(email); } }
-        // An account-wide event that names only a session: that session.
-        by_session
+        // An account-wide event that names only a session: every session of
+        // the people who own a session there, and that session's alone when
+        // nobody does.
+        let mut owners: Vec<String> = by_session.iter().filter_map(|local_id| self.index.get(local_id)).map(|session| session.person).filter(|person| !person.is_empty()).collect();
+        owners.sort();
+        owners.dedup();
+        if owners.is_empty() {
+            return by_session;
+        }
+        let mut out: Vec<String> = owners.iter().flat_map(|person| self.index.by_person(person)).collect();
+        for local_id in by_session {
+            if !out.contains(&local_id) {
+                out.push(local_id);
+            }
+        }
+        out
     }
+
+    /// A SET ends only sessions signed in at or before the earlier of its
+    /// `iat` and its arrival plus a minute; a session whose sign-in time is
+    /// unknown counts as covered.
+    fn signed_in_by(&self, sessions: Vec<String>, iat: Option<f64>) -> Vec<String> {
+        let arrival = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let iat_ms = iat.filter(|at| *at > 0.0).map(|at| (at * 1000.0) as u64).unwrap_or(arrival);
+        let cutoff = iat_ms.min(arrival).saturating_add(60_000);
+        sessions.into_iter().filter(|local_id| self.index.created_at_ms(local_id).map_or(true, |at| at <= cutoff)).collect()
+    }
+
 
     fn discover(&self) -> Result<Map<String, Value>> {
         let url = format!("{}/.well-known/ssf-configuration", self.transmitter);

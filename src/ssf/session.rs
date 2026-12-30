@@ -134,6 +134,11 @@ impl MemorySessionIndex {
         self.find("email", &email.to_ascii_lowercase(), |_| true)
     }
 
+    /// When `local_id` was first tracked (its sign-in), if it is.
+    pub fn created_at_ms(&self, local_id: &str) -> Option<u64> {
+        self.sealed.created_at_ms(local_id)
+    }
+
     pub fn by_idp_session(&self, idp_session: &str) -> Vec<String> {
         self.find("idp_session", idp_session, |_| true)
     }

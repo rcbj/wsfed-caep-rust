@@ -162,6 +162,8 @@ impl Stub {
         let jti = b64(&bytes);
         let mut body = extra.unwrap_or_else(|| json!({}));
         body.as_object_mut().unwrap().insert("event_timestamp".into(), json!(1));
+        // A test sets the SET's iat with `__iat` (seconds); it is now otherwise.
+        let iat = body.as_object_mut().unwrap().remove("__iat").unwrap_or_else(|| json!(Utc::now().timestamp()));
         let aud = if aud.is_empty() { "my-app" } else { aud };
         let iss = if iss.is_empty() { self.url.as_str() } else { iss };
         let key = key.unwrap_or(&self.key);
@@ -169,7 +171,7 @@ impl Stub {
             "iss": iss,
             "aud": aud,
             "jti": jti,
-            "iat": 1,
+            "iat": iat,
             "sub_id": sub,
             "events": { event_type: body },
         });
@@ -813,6 +815,50 @@ fn concurrency_the_replay_cache_admits_an_assertion_once() {
 
 /// An account-wide event that names `{user, session}` ends every session of
 /// the person; only CAEP session-revoked is narrowed to the session.
+#[test]
+fn an_account_wide_event_naming_only_a_session_ends_every_session_of_its_owners() {
+    let stub = Stub::new();
+    let ended: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let ended_for = ended.clone();
+    let receiver = SignalsReceiver::new(&stub.url, Arc::new(move |ids, _| { ended_for.lock().unwrap().extend(ids.iter().cloned()); Ok(()) }), opts(Arc::new(MemLog { errors: Mutex::new(Vec::new()) }), None, 0)).unwrap();
+    let _stop = Stop(receiver.clone());
+    receiver.start().unwrap();
+    receiver.stop();
+    receiver.track("W-1", &login_of("wendy", "IDP-W1"), None);
+    receiver.track("W-2", &login_of("wendy", "IDP-W2"), None);
+    receiver.track("X-1", &login_of("xavier", "IDP-X1"), None);
+    stub.put(events::event("account_disabled"), json!({"format": "complex", "session": {"format": "opaque", "id": "IDP-W1"}}), None, None, "", "");
+    receiver.poll_once().unwrap();
+    let mut gone = ended.lock().unwrap().clone();
+    gone.sort();
+    assert_eq!(gone, vec!["W-1".to_string(), "W-2".to_string()], "every session of the person who owns it");
+    ended.lock().unwrap().clear();
+    receiver.track("X-2", &login_of("xavier", "IDP-X2"), None);
+    stub.put(events::event("session_revoked"), json!({"format": "complex", "session": {"format": "opaque", "id": "IDP-X1"}}), None, None, "", "");
+    receiver.poll_once().unwrap();
+    assert_eq!(ended.lock().unwrap().clone(), vec!["X-1".to_string()], "session-revoked narrows to the session");
+}
+
+#[test]
+fn a_late_set_ends_only_sessions_signed_in_by_its_iat_plus_a_minute() {
+    let stub = Stub::new();
+    let ended: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let ended_for = ended.clone();
+    let receiver = SignalsReceiver::new(&stub.url, Arc::new(move |ids, _| { ended_for.lock().unwrap().extend(ids.iter().cloned()); Ok(()) }), opts(Arc::new(MemLog { errors: Mutex::new(Vec::new()) }), None, 0)).unwrap();
+    let _stop = Stop(receiver.clone());
+    receiver.start().unwrap();
+    receiver.stop();
+    receiver.track("Y-1", &login_of("yara", "IDP-Y1"), None);
+    let subject = json!({"format": "iss_sub", "iss": stub.url, "sub": "urn:uuid:yara"});
+    stub.put(events::event("account_disabled"), subject.clone(), Some(json!({"__iat": Utc::now().timestamp() - 120})), None, "", "");
+    receiver.poll_once().unwrap();
+    assert!(ended.lock().unwrap().is_empty(), "signed in 120 s after the iat: kept");
+    receiver.track("Y-1", &login_of("yara", "IDP-Y1"), None);
+    stub.put(events::event("account_disabled"), subject, Some(json!({"__iat": Utc::now().timestamp() - 30})), None, "", "");
+    receiver.poll_once().unwrap();
+    assert_eq!(ended.lock().unwrap().clone(), vec!["Y-1".to_string()], "30 s after the iat: ended, and a re-track keeps the sign-in time");
+}
+
 #[test]
 fn an_account_wide_event_naming_a_session_ends_every_session_of_the_person() {
     let stub = Stub::new();
