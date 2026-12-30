@@ -428,6 +428,8 @@ fn subjects() {
     assert!(subject_of(&json!({"format": "iss_sub", "iss": "https://other", "sub": "urn:uuid:a"}), "https://i").is_empty());
     let email = subject_of(&json!({"format": "email", "email": "A@x.com"}), "https://i");
     assert_eq!(email.get("email").map(String::as_str), Some("A@x.com"));
+    let opaque = subject_of(&json!({"format": "opaque", "id": "urn:uuid:b"}), "https://i");
+    assert_eq!(opaque.get("person").map(String::as_str), Some("urn:uuid:b"), "a bare opaque subject is the sub");
 }
 
 /// A verification request names the receiver's stream and carries the
@@ -857,6 +859,11 @@ fn a_late_set_ends_only_sessions_signed_in_by_its_iat_plus_a_minute() {
     stub.put(events::event("account_disabled"), subject, Some(json!({"__iat": Utc::now().timestamp() - 30})), None, "", "");
     receiver.poll_once().unwrap();
     assert_eq!(ended.lock().unwrap().clone(), vec!["Y-1".to_string()], "30 s after the iat: ended, and a re-track keeps the sign-in time");
+    ended.lock().unwrap().clear();
+    receiver.track("Y-2", &login_of("yara", "IDP-Y2"), None);
+    stub.put(events::event("account_disabled"), json!({"format": "iss_sub", "iss": stub.url, "sub": "urn:uuid:yara"}), Some(json!({"__iat": 1e300})), None, "", "");
+    receiver.poll_once().unwrap();
+    assert_eq!(ended.lock().unwrap().clone(), vec!["Y-2".to_string()], "an iat that is not a valid time is the arrival");
 }
 
 #[test]
