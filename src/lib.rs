@@ -18,6 +18,7 @@ pub mod replay;
 pub mod signature;
 pub mod sigalg;
 pub mod ssf;
+mod tlsprovider;
 pub mod token;
 pub mod x509util;
 pub mod xml;
