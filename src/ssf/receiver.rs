@@ -335,19 +335,26 @@ impl SignalsReceiver {
     /// What Add Subject and Remove Subject have done.
     pub fn subjects_health(&self) -> SubjectsHealth { self.subjects.lock().unwrap().clone() }
 
-    fn forget(&self, local_id: &str) {
+    fn forget(&self, local_id: &str) { self.forget_with(local_id, None); }
+
+    // `marker`: take the session only while it still carries it.
+    fn forget_with(&self, local_id: &str, marker: Option<&str>) {
         // The subject is known only from the tracked entry; look it up, lock
         // the subject, then take the entry under that lock.
         let Some(peek) = self.index.get(local_id) else { return };
         let lock = self.subject_lock(&peek);
         let held = lock.as_ref().map(|item| item.lock().unwrap_or_else(|e| e.into_inner()));
-        self.forget_locked(local_id);
+        self.forget_locked(local_id, marker);
         drop(held);
         self.release_subject_lock(&peek, lock);
     }
 
-    fn forget_locked(&self, local_id: &str) {
-        let Some(session) = self.index.take(local_id) else { return };
+    fn forget_locked(&self, local_id: &str, marker: Option<&str>) {
+        let taken = match marker {
+            Some(marker) => self.index.take_if_marker(local_id, marker),
+            None => self.index.take(local_id),
+        };
+        let Some(session) = taken else { return };
         let others = if !session.person.is_empty() {
             self.index.by_person(&session.person)
         } else if !session.email.is_empty() {
@@ -681,7 +688,7 @@ impl SignalsReceiver {
                 txn: payload.get("txn").and_then(|value| value.as_str()).map(|value| value.to_string()),
             };
             if ended {
-                let before: Vec<_> = sessions.iter().map(|local_id| self.index.stamp(local_id)).collect();
+                let before: Vec<_> = sessions.iter().map(|local_id| self.index.marker(local_id)).collect();
                 if let Err(err) = (self.on_end)(&sessions, &event) {
                     self.log.error(&format!("ssf: onEndSessions threw for {event_type} (SET {jti} is still acknowledged): {err}"));
                     ended = false;
@@ -689,9 +696,11 @@ impl SignalsReceiver {
                 }
                 if ended {
                     // A sign-in tracked again while the callback ran is a
-                    // new one, and stays followed.
-                    for (local_id, stamp) in sessions.iter().zip(&before) {
-                        if self.index.stamp(local_id) == *stamp { self.forget(local_id); }
+                    // new one, and stays followed: each is taken, under the
+                    // subject lock, only while it still carries the marker
+                    // read before.
+                    for (local_id, marker) in sessions.iter().zip(&before) {
+                        if let Some(marker) = marker { self.forget_with(local_id, Some(marker)); }
                     }
                 }
             }
