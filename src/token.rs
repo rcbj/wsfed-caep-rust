@@ -42,6 +42,8 @@ pub struct TokenContext<'a> {
     pub decryption_key: Option<&'a RsaPrivateKey>,
     pub clock_skew_ms: i64,
     pub want_assertions_encrypted: bool,
+    /// `allowCbcEncryption`: AES-CBC content is refused unless it is on.
+    pub allow_cbc_encryption: bool,
     pub replay: &'a MemoryReplayCache,
     pub now: Option<DateTime<Utc>>,
 }
@@ -169,7 +171,7 @@ pub fn validate_token(wresult: &str, ctx: &TokenContext<'_>) -> Result<Login> {
             (None, false)
         } else if xml::is_el(token, SAML, "EncryptedAssertion") || xml::is_el(token, names::XENC, "EncryptedData") {
             let key = ctx.decryption_key.ok_or_else(|| fail("decryption", "the assertion is encrypted, and this relying party has no privateKey to decrypt it with"))?;
-            let plain = decrypt_element(token, key)?;
+            let plain = decrypt_element(token, key, ctx.allow_cbc_encryption)?;
             (Some(plain), true)
         } else if xml::is_el(token, SAML1, "Assertion") {
             return Err(malformed("the token is a SAML 1.1 assertion; this relying party accepts SAML 2.0 assertions only. Ask for SAML 2.0 (requestTokenType, the default), or configure the identity provider to issue it to this realm"));
@@ -177,7 +179,7 @@ pub fn validate_token(wresult: &str, ctx: &TokenContext<'_>) -> Result<Login> {
             return Err(malformed(format!("the RequestedSecurityToken holds a <{}>, not a SAML 2.0 assertion", token.tag_name().name())));
         };
         let canonical = if let Some(plain) = assertion_xml {
-            let inner = XmlDoc::parse(&plain, "the decrypted assertion")?;
+            let inner = XmlDoc::parse(&plain, "the decrypted assertion").map_err(|_| fail("decryption", crate::encryption::DECRYPT_FAILED))?;
             inner.with(|assertion| -> Result<String> {
                 xml::assert_unique_ids(assertion)?;
                 if xml::is_el(assertion, SAML1, "Assertion") {
@@ -316,8 +318,8 @@ fn read_assertion(assertion: Node, ctx: &TokenContext<'_>, prepared: &Prepared, 
         let mut decrypted = Vec::new();
         for encrypted_attr in xml::children(statement, SAML, "EncryptedAttribute") {
             let key = ctx.decryption_key.ok_or_else(|| fail("decryption", "an attribute is encrypted, and this relying party has no privateKey to decrypt it with"))?;
-            let plain = decrypt_element(encrypted_attr, key)?;
-            let parsed = XmlDoc::parse(&plain, "the decrypted attribute")?;
+            let plain = decrypt_element(encrypted_attr, key, ctx.allow_cbc_encryption)?;
+            let parsed = XmlDoc::parse(&plain, "the decrypted attribute").map_err(|_| fail("decryption", crate::encryption::DECRYPT_FAILED))?;
             let owned = parsed.with(|element| -> Result<(String, Vec<String>, Option<String>)> {
                 if !xml::is_el(element, SAML, "Attribute") {
                     return Err(invalid("an EncryptedAttribute does not hold an Attribute"));
@@ -387,8 +389,8 @@ fn name_id_of(subject: Node, ctx: &TokenContext<'_>) -> Result<(String, Option<S
     if xml::child(subject, SAML, "NameID")?.is_none() {
         if let Some(encrypted) = xml::child(subject, SAML, "EncryptedID")? {
             let key = ctx.decryption_key.ok_or_else(|| fail("decryption", "the NameID is encrypted, and this relying party has no privateKey to decrypt it with"))?;
-            let plain = decrypt_element(encrypted, key)?;
-            let parsed = XmlDoc::parse(&plain, "the decrypted NameID")?;
+            let plain = decrypt_element(encrypted, key, ctx.allow_cbc_encryption)?;
+            let parsed = XmlDoc::parse(&plain, "the decrypted NameID").map_err(|_| fail("decryption", crate::encryption::DECRYPT_FAILED))?;
             return parsed.with(|name| -> Result<(String, Option<String>, Option<String>, Option<String>)> {
                 if !xml::is_el(name, SAML, "NameID") {
                     return Err(invalid("the EncryptedID does not hold a NameID"));

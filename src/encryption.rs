@@ -4,45 +4,36 @@
 use crate::error::{fail, Result};
 use crate::names::{DS, XENC, XENC11};
 use crate::xml;
-use aes::Aes192;
-use aes_gcm::aead::consts::U12;
-use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes128Gcm, Aes256Gcm, AesGcm};
-
-type Aes192Gcm = AesGcm<Aes192, U12>;
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
-use rsa::Oaep;
+use crate::cryptotable::{self, Kind, Provider};
+use crate::xmlprovider;
 use rsa::RsaPrivateKey;
-use sha1::Sha1;
-use sha2::{Sha256, Sha384, Sha512};
 use ua_cryptography_xml_c14n::roxmltree::Node;
 
-struct CipherSpec {
-    name: &'static str,
-    gcm: bool,
-    key_length: usize,
-}
+/// Every decryption failure after the policy has read the algorithms: a key
+/// that does not unwrap, a content key of the wrong length, content that
+/// does not decrypt or is not the UTF-8 XML element it should be.
+pub const DECRYPT_FAILED: &str = "the content could not be decrypted";
 
-fn cipher_of(alg: &str) -> Option<CipherSpec> {
+/// The content ciphers accepted (each a row of cryptotable.rs): the key
+/// length, and whether it is AES-GCM.
+fn cipher_of(alg: &str) -> Option<(usize, bool)> {
     Some(match alg {
-        "http://www.w3.org/2009/xmlenc11#aes128-gcm" => CipherSpec { name: "aes-128-gcm", gcm: true, key_length: 16 },
-        "http://www.w3.org/2009/xmlenc11#aes192-gcm" => CipherSpec { name: "aes-192-gcm", gcm: true, key_length: 24 },
-        "http://www.w3.org/2009/xmlenc11#aes256-gcm" => CipherSpec { name: "aes-256-gcm", gcm: true, key_length: 32 },
-        "http://www.w3.org/2001/04/xmlenc#aes128-cbc" => CipherSpec { name: "aes-128-cbc", gcm: false, key_length: 16 },
-        "http://www.w3.org/2001/04/xmlenc#aes192-cbc" => CipherSpec { name: "aes-192-cbc", gcm: false, key_length: 24 },
-        "http://www.w3.org/2001/04/xmlenc#aes256-cbc" => CipherSpec { name: "aes-256-cbc", gcm: false, key_length: 32 },
+        "http://www.w3.org/2009/xmlenc11#aes128-gcm" => (16, true),
+        "http://www.w3.org/2009/xmlenc11#aes192-gcm" => (24, true),
+        "http://www.w3.org/2009/xmlenc11#aes256-gcm" => (32, true),
+        "http://www.w3.org/2001/04/xmlenc#aes128-cbc" => (16, false),
+        "http://www.w3.org/2001/04/xmlenc#aes192-cbc" => (24, false),
+        "http://www.w3.org/2001/04/xmlenc#aes256-cbc" => (32, false),
         _ => return None,
     })
 }
 
-fn dec(message: impl Into<String>) -> crate::error::WsFedError {
-    fail("decryption", message)
+fn failed() -> crate::error::WsFedError {
+    dec(DECRYPT_FAILED)
 }
 
-fn b64(value: &str) -> Result<Vec<u8>> {
-    let compact: String = value.chars().filter(|ch| !ch.is_whitespace()).collect();
-    STANDARD.decode(compact).map_err(|err| fail("decryption", format!("the content could not be decrypted: {err}")))
+fn dec(message: impl Into<String>) -> crate::error::WsFedError {
+    fail("decryption", message)
 }
 
 fn oaep_name(alg: &str) -> Option<&'static str> {
@@ -65,50 +56,50 @@ fn mgf_name(alg: &str) -> Option<&'static str> {
     })
 }
 
-fn decrypt_oaep(key: &RsaPrivateKey, name: &str, blob: &[u8]) -> std::result::Result<Vec<u8>, rsa::Error> {
-    match name {
-        "sha256" => key.decrypt(Oaep::<Sha256>::new(), blob),
-        "sha384" => key.decrypt(Oaep::<Sha384>::new(), blob),
-        "sha512" => key.decrypt(Oaep::<Sha512>::new(), blob),
-        _ => key.decrypt(Oaep::<Sha1>::new(), blob),
-    }
-}
-
-fn unwrap_key(encrypted_key: Node, key: &RsaPrivateKey) -> Result<Vec<u8>> {
+/// The key transport's policy, read before any key is used: RSA-OAEP only,
+/// a digest this library knows, and one hash for the digest and MGF1. Only
+/// one ds:DigestMethod and, for xmlenc11#rsa-oaep only, one xenc11:MGF may
+/// be in the EncryptionMethod; any other child (an OAEPparams, an MGF under
+/// rsa-oaep-mgf1p, a second DigestMethod) is refused, so the provider is
+/// never handed a parameter this policy has not read. The unwrap itself is
+/// bergshamra's (xmlprovider.rs). Returns the method, digest and MGF URIs.
+fn check_transport(encrypted_key: Node) -> Result<(String, Option<String>, Option<String>)> {
     let method = xml::child(encrypted_key, XENC, "EncryptionMethod")?;
     let alg = method.and_then(|node| xml::attr(node, "Algorithm")).unwrap_or_default();
     if alg != "http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p" && alg != "http://www.w3.org/2009/xmlenc11#rsa-oaep" {
         let shown = if alg.is_empty() { "(none)".to_string() } else { alg.clone() };
         return Err(dec(format!("the content key is wrapped with {shown}; only RSA-OAEP is accepted")));
     }
-    let mut digest_name = "sha1".to_string();
-    if let Some(method) = method {
-        if let Some(digest_method) = xml::child(method, DS, "DigestMethod")? {
-            let digest_alg = xml::attr(digest_method, "Algorithm").unwrap_or_default();
-            if !digest_alg.is_empty() {
-                digest_name = oaep_name(&digest_alg).ok_or_else(|| dec(format!("the OAEP digest {digest_alg} is not supported")))?.to_string();
-            }
-        }
-        let mut mgf = "sha1".to_string();
-        if alg == "http://www.w3.org/2009/xmlenc11#rsa-oaep" {
-            if let Some(mgf_el) = xml::child(method, XENC11, "MGF")? {
-                let mgf_alg = xml::attr(mgf_el, "Algorithm").unwrap_or_default();
-                if !mgf_alg.is_empty() {
-                    mgf = mgf_name(&mgf_alg).ok_or_else(|| dec(format!("the OAEP mask generation function {mgf_alg} is not supported")))?.to_string();
-                }
-            }
-        }
-        if mgf != digest_name {
-            return Err(dec(format!("OAEP with digest {digest_name} and MGF1 {mgf} is not supported; node:crypto uses one hash for both")));
+    let (mut digest, mut mgf): (Option<String>, Option<String>) = (None, None);
+    for c in method.map(|m| m.children().filter(|c| c.is_element()).collect::<Vec<_>>()).unwrap_or_default() {
+        if xml::is_el(c, DS, "DigestMethod") && digest.is_none() {
+            digest = Some(xml::attr(c, "Algorithm").unwrap_or_default());
+        } else if alg == "http://www.w3.org/2009/xmlenc11#rsa-oaep" && xml::is_el(c, XENC11, "MGF") && mgf.is_none() {
+            mgf = Some(xml::attr(c, "Algorithm").unwrap_or_default());
+        } else {
+            return Err(dec(format!("the key transport {alg} carries a <{}> that is not accepted; only one DigestMethod and, for xmlenc11#rsa-oaep, one MGF are", c.tag_name().name())));
         }
     }
-    let values = xml::descendants(encrypted_key, XENC, "CipherValue");
-    let raw = values.first().map(|node| xml::text_of(*node)).unwrap_or_default();
-    let blob = b64(&raw).map_err(|err| fail("decryption", format!("the content key could not be unwrapped with this relying party's key: {err}")))?;
-    decrypt_oaep(key, &digest_name, &blob).map_err(|err| fail("decryption", format!("the content key could not be unwrapped with this relying party's key: {err}")))
+    let digest = digest.filter(|uri| !uri.is_empty());
+    let mgf = mgf.filter(|uri| !uri.is_empty());
+    let digest_name = match &digest {
+        Some(uri) => oaep_name(uri).ok_or_else(|| dec(format!("the OAEP digest {uri} is not supported")))?,
+        None => "sha1",
+    };
+    let mgf_name = match &mgf {
+        Some(uri) => mgf_name(uri).ok_or_else(|| dec(format!("the OAEP mask generation function {uri} is not supported")))?,
+        None => "sha1",
+    };
+    if mgf_name != digest_name {
+        return Err(dec(format!("OAEP with digest {digest_name} and MGF1 {mgf_name} is not supported; node:crypto uses one hash for both")));
+    }
+    Ok((alg, digest, mgf))
 }
 
-pub fn decrypt_element(encrypted: Node, key: &RsaPrivateKey) -> Result<String> {
+/// Decrypts an EncryptedAssertion, EncryptedAttribute, EncryptedID or bare
+/// EncryptedData. AES-CBC is refused unless `allow_cbc` (the
+/// `allowCbcEncryption` setting) is on.
+pub fn decrypt_element(encrypted: Node, key: &RsaPrivateKey, allow_cbc: bool) -> Result<String> {
     let data = if xml::is_el(encrypted, XENC, "EncryptedData") {
         encrypted
     } else {
@@ -116,54 +107,112 @@ pub fn decrypt_element(encrypted: Node, key: &RsaPrivateKey) -> Result<String> {
     };
     let method = xml::child(data, XENC, "EncryptionMethod")?;
     let alg = method.and_then(|node| xml::attr(node, "Algorithm")).unwrap_or_default();
-    let Some(spec) = cipher_of(&alg) else {
+    let Some((key_len, gcm)) = cipher_of(&alg) else {
         let shown = if alg.is_empty() { "(none)".to_string() } else { alg };
         return Err(dec(format!("the content is encrypted with {shown}, which is not supported")));
     };
+    if !gcm && !allow_cbc {
+        return Err(dec(format!("the content is encrypted with {alg} (AES-CBC), which is refused unless allowCbcEncryption is true; ask the identity provider for AES-GCM")));
+    }
     let keys = xml::descendants(encrypted, XENC, "EncryptedKey");
     if keys.is_empty() {
         return Err(dec(format!("<{}> carries no EncryptedKey", encrypted.tag_name().name())));
     }
-    let content_key = unwrap_key(keys[0], key)?;
-    if content_key.len() != spec.key_length {
-        return Err(dec(format!("the content key is {} bytes; {} needs {}", content_key.len(), spec.name, spec.key_length)));
-    }
-    let cipher_data = xml::child(data, XENC, "CipherData")?;
-    let value = match cipher_data {
-        Some(node) => xml::child(node, XENC, "CipherValue")?,
-        None => None,
+    let (transport, digest, mgf) = check_transport(keys[0])?;
+    let cipher_value = |node: Node| -> Result<Option<String>> {
+        Ok(match xml::child(node, XENC, "CipherData")? {
+            Some(cipher_data) => xml::child(cipher_data, XENC, "CipherValue")?.map(xml::text_of),
+            None => None,
+        })
     };
-    let raw = b64(&value.map(xml::text_of).unwrap_or_default()).map_err(|_| dec("the content could not be decrypted"))?;
-    if spec.gcm {
-        if raw.len() < 28 {
-            return Err(dec("the ciphertext is too short"));
+    cipher_value(data)?.ok_or_else(failed)?;
+    // The provider is the algorithm table's (cryptotable.rs): every XML
+    // Encryption row is bergshamra's.
+    let standard = cryptotable::provider(Kind::XmlContent, &alg) == Some(Provider::Standard)
+        && cryptotable::provider(Kind::XmlKeyTransport, &transport) == Some(Provider::Standard);
+    if !standard {
+        return Err(failed());
+    }
+    let wrapped = cipher_value(keys[0])?.and_then(|text| xmlprovider::b64(&text)).ok_or_else(failed)?;
+    // The content key must be exactly the content cipher's length; bergshamra
+    // then decrypts the content with it alone.
+    let content = xmlprovider::unwrap_oaep(key, &transport, digest.as_deref(), mgf.as_deref(), &wrapped).filter(|content| content.len() == key_len).ok_or_else(failed)?;
+    let plain = xmlprovider::decrypt_with_content_key(&encrypted_data_xml(data), &content).ok_or_else(failed)?;
+    let plain = String::from_utf8(plain).map_err(|_| failed())?;
+    // The decrypted element is put back as it is; a document of its own (an
+    // XML declaration, or a byte order mark) is not an element.
+    let start = plain.trim_start();
+    if start.starts_with('\u{FEFF}') || start.starts_with("<?xml") {
+        return Err(failed());
+    }
+    Ok(plain)
+}
+
+/// The element's XML text with every element declaring its own namespace,
+/// and only the attributes without one. Only for the XML Encryption
+/// structures handed to bergshamra, whose meaning does not depend on
+/// prefixes or whitespace.
+fn to_xml(node: Node, skip: Option<Node>, out: &mut String) {
+    if skip.is_some_and(|s| s == node) {
+        return;
+    }
+    let name = node.tag_name().name();
+    out.push('<');
+    out.push_str(name);
+    out.push_str(" xmlns=\"");
+    out.push_str(&xml::escape_xml(node.tag_name().namespace().unwrap_or("")));
+    out.push('"');
+    for attr in node.attributes() {
+        if attr.namespace().is_some() {
+            continue;
         }
-        let plain = decrypt_gcm(spec.key_length, &content_key, &raw[..12], &raw[12..]).map_err(|_| dec("the content could not be decrypted"))?;
-        return String::from_utf8(plain).map_err(|err| dec(err.to_string()));
+        out.push(' ');
+        out.push_str(attr.name());
+        out.push_str("=\"");
+        out.push_str(&xml::escape_xml(attr.value()));
+        out.push('"');
     }
-    if raw.len() < 32 || raw.len() % 16 != 0 {
-        return Err(dec("the ciphertext is not a whole number of blocks"));
+    out.push('>');
+    let elements: Vec<Node> = node.children().filter(|c| c.is_element()).collect();
+    if elements.is_empty() {
+        out.push_str(&xml::escape_xml(&xml::text_of(node)));
+    } else {
+        for child in elements {
+            to_xml(child, skip, out);
+        }
     }
-    let plain = decrypt_cbc(spec.key_length, &content_key, &raw[..16], &raw[16..])?;
-    String::from_utf8(plain).map_err(|err| dec(err.to_string()))
+    out.push_str("</");
+    out.push_str(name);
+    out.push('>');
 }
 
-fn decrypt_gcm(size: usize, key: &[u8], nonce: &[u8], data: &[u8]) -> std::result::Result<Vec<u8>, aes_gcm::Error> {
-    let nonce = aes_gcm::Nonce::<U12>::try_from(nonce).map_err(|_| aes_gcm::Error)?;
-    match size {
-        16 => Aes128Gcm::new_from_slice(key).map_err(|_| aes_gcm::Error)?.decrypt(&nonce, data),
-        24 => Aes192Gcm::new_from_slice(key).map_err(|_| aes_gcm::Error)?.decrypt(&nonce, data),
-        _ => Aes256Gcm::new_from_slice(key).map_err(|_| aes_gcm::Error)?.decrypt(&nonce, data),
+/// The EncryptedData as bergshamra reads it: its own children but any
+/// KeyInfo, since the content key is handed over alone.
+fn encrypted_data_xml(data: Node) -> String {
+    let mut out = String::new();
+    out.push_str("<EncryptedData xmlns=\"");
+    out.push_str(XENC);
+    out.push('"');
+    // The caller has already read Type and puts the plaintext back itself, so
+    // bergshamra is handed opaque content: it then returns the decrypted
+    // octets exactly, never a document it rewrote around them.
+    for attr in data.attributes() {
+        if attr.namespace().is_some() || matches!(attr.name(), "Type" | "MimeType") {
+            continue;
+        }
+        out.push(' ');
+        out.push_str(attr.name());
+        out.push_str("=\"");
+        out.push_str(&xml::escape_xml(attr.value()));
+        out.push('"');
     }
-}
-
-fn decrypt_cbc(size: usize, key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>> {
-    use aes::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
-    let mut buf = data.to_vec();
-    let out = match size {
-        16 => cbc::Decryptor::<aes::Aes128>::new_from_slices(key, iv).map_err(|err| dec(err.to_string()))?.decrypt_padded::<Pkcs7>(&mut buf).map_err(|_| dec("the content could not be decrypted"))?.to_vec(),
-        24 => cbc::Decryptor::<aes::Aes192>::new_from_slices(key, iv).map_err(|err| dec(err.to_string()))?.decrypt_padded::<Pkcs7>(&mut buf).map_err(|_| dec("the content could not be decrypted"))?.to_vec(),
-        _ => cbc::Decryptor::<aes::Aes256>::new_from_slices(key, iv).map_err(|err| dec(err.to_string()))?.decrypt_padded::<Pkcs7>(&mut buf).map_err(|_| dec("the content could not be decrypted"))?.to_vec(),
-    };
-    Ok(out)
+    out.push_str(" MimeType=\"application/octet-stream\">");
+    for child in data.children().filter(|c| c.is_element()) {
+        if xml::is_el(child, DS, "KeyInfo") {
+            continue;
+        }
+        to_xml(child, None, &mut out);
+    }
+    out.push_str("</EncryptedData>");
+    out
 }

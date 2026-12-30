@@ -348,7 +348,7 @@ fn replay() {
 
 #[test]
 fn decrypts_encrypted_assertions() {
-    let rp = must_rp(&cfg(&[], None));
+    let rp = must_rp(&cfg(&[("allowCbcEncryption", json!(true))], None));
     for name in ["aes-256-gcm", "aes-128-cbc"] {
         let made = stub::signed_assertion(&AssertionOptions::default()).unwrap();
         let enc = stub::encrypt(&made.xml, name, "", "").unwrap();
