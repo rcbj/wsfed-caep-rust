@@ -21,7 +21,7 @@ let who = party.handle_reply(wsfed_caep::ReplyRequest {
 }, &[request.id])?;
 ```
 
-JSON keys match the Node configuration: `realm`, `replyUrl`, `idpMetadata`, `privateKey`, `certificate`, `idpCa`, `idpEntityId`, `clockSkewSeconds`, `wantAssertionsEncrypted`, `allowUnsolicited`, `requestTokenType`, `signals`, `ssf`. `file:` and `env:` prefixes are accepted. The default subject attribute is `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier`.
+JSON keys match the Node configuration: `realm`, `replyUrl`, `idpMetadata`, `privateKey`, `certificate`, `idpCa`, `idpEntityId`, `clockSkewSeconds`, `wantAssertionsEncrypted`, `allowCbcEncryption` (default false: AES-CBC content is refused), `allowUnsolicited`, `requestTokenType`, `signals`, `ssf`. `file:` and `env:` prefixes are accepted. The default subject attribute is `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier`.
 
 `signals` omitted or `true` is on. The resolved configuration omits the key in that case (`signals_set` stays false). `false` is kept, does not start a receiver, and does not require transmitter metadata. Sign-in is unchanged either way: WS-Federation does not send OAuth scopes. Any other value raises a config error whose message is `signals must be true or false`.
 
@@ -44,6 +44,10 @@ docker run --rm --user "$(id -u):$(id -g)" \
 The generated certificate's subject is `CN=wsfed-caep-rust demo RP, OU=<realm>` (`--cn` names it otherwise; each part is cut at 64 characters), and its subjectAltName is the realm as a URI. The realm is the one the demo serves. That is `--realm`, which the install script passes, or else the configuration's realm moved the way the demo moves it: `--public-url` or `PUBLIC_URL` replaces the origin, otherwise `PORT` replaces a loopback port. Hence `-e PORT` above. The subject key identifier is the SHA-1 of the PKCS#1 public key.
 
 **Plain http.** Federation metadata from a URL and every Shared Signals transmitter call (configuration, JWKS, stream, poll) use https. A plain `http://` URL is refused before any connection unless its host is loopback (`127.0.0.0/8`, `::1`, `localhost`), because metadata carries the signing keys and Shared Signals carry SETs and the bearer token. Redirects are not followed. A URL with userinfo is never loopback, and a URL holding whitespace or a control character is refused. The `WsFedError` keeps the fetch's code (`metadata`, `ssf`) and its message names the scheme and host only. There is no opt-out. The relying party's own realm and reply URL may stay http: they are never fetched.
+
+## Session and replay state
+
+The Shared Signals receiver's session index is sealed in memory (AES-256-GCM under a random key held only in this process), and every record is found by HMACs of its local session id, person, email and identity provider session. The replay cache keys assertions by an HMAC of their id. The events that end sessions by default are unchanged. Nothing new needs configuring. Every default and option is in [Session and replay state security](docs/token-cache.md).
 
 ## Embedded PEP (features `pep` and `local`)
 
@@ -88,6 +92,10 @@ The demo serves requests on a fixed pool of 16 threads (`demo::WORKERS`), each a
 
 `src/test_concurrency.rs` is the concurrency suite (every test is named `concurrency_*`): threads released together by a barrier, repeated over many rounds. It covers several users signing in at once through the demo (in process and over real sockets, with stalled clients), one assertion posted from many threads, the session index and the replay cache under concurrent use, a `session-revoked` for one of several signed-in users, concurrent `track` and `untrack` of one person, concurrent starts, a stop during a start, and polls racing `stop`. `cargo test concurrency` runs it alone; `docker build --target test .` (and CI) runs it with everything else.
 
+## Building
+
+TLS is rustls on the aws-lc-rs provider, which prefers the hybrid post-quantum key exchange X25519MLKEM768 (X25519 is still offered). Building aws-lc-rs needs **cmake and a C compiler** (and NASM on Windows); the Dockerfile installs cmake, and the Rust image carries gcc. The library names this provider on every TLS configuration it builds (`src/tlsprovider.rs`), so an application that links another rustls provider, or installs a different process default, does not change it.
+
 ## Tests
 
 ```bash
@@ -107,7 +115,7 @@ It provisions the application, two PEPs (`central` and `local`), the catalogue a
 
 `cargo test` covers the stub IdP (a signed SAML assertion the library accepts), replay, metadata, the self-signed certificate, the SSF poll receiver, the setup script's signals behavior and its attr1 and policy half, the embedded PEP against a stub PDP, and the demo handler (its tabs, menu and PEP pages, through a real sign-in). No live iya-sts.
 
-**The demo's protected pages with real decisions.** `src/test_demo_decisions.rs` signs people in through the demo's own routes with a `local` PEP that holds the demo application's own policy, as iya-sts compiles the install script's ALFA (`src/test_demo_policy.json`, rewritten by `python3 scripts/live_authzen.py --compile`; a test fails when it no longer matches `orders_policy()`), against a stub PDP whose PIP answers `attr1` per person. A person with `attr1=abc123` gets 200 on `GET /attribute-protected` and `GET /orders/42`; `attr1=not-abc123`, or none, gets 403 on `/attribute-protected` (and still reads the order); `POST /orders/42` is 403; a sign-in without an `acr` gets 403 on the order; signed out is 401 with no decision asked. Every status is also checked against `Decision::http_status()` for the same session. Canonicalization comes from `ua-cryptography-xml-c14n`; the signature methods this crate verifies are under [Signature algorithms](docs/algorithms.md#signature-algorithms). Status success is `urn:oasis:names:tc:SAML:2.0:status:Success`. Bearer confirmation is `urn:oasis:names:tc:SAML:2.0:cm:bearer`. This tree does not wrap another WS-Federation relying party and does not need libxml2.
+**The demo's protected pages with real decisions.** `src/test_demo_decisions.rs` signs people in through the demo's own routes with a `local` PEP that holds the demo application's own policy, as iya-sts compiles the install script's ALFA (`src/test_demo_policy.json`, rewritten by `python3 scripts/live_authzen.py --compile`; a test fails when it no longer matches `orders_policy()`), against a stub PDP whose PIP answers `attr1` per person. A person with `attr1=abc123` gets 200 on `GET /attribute-protected` and `GET /orders/42`; `attr1=not-abc123`, or none, gets 403 on `/attribute-protected` (and still reads the order); `POST /orders/42` is 403; a sign-in without an `acr` gets 403 on the order; signed out is 401 with no decision asked. Every status is also checked against `Decision::http_status()` for the same session. XML Signature and XML Encryption come from bergshamra and JWS from josekit (see [Providers](docs/algorithms.md#providers)); the signature methods this crate verifies are under [Signature algorithms](docs/algorithms.md#signature-algorithms). Status success is `urn:oasis:names:tc:SAML:2.0:status:Success`. Bearer confirmation is `urn:oasis:names:tc:SAML:2.0:cm:bearer`. This tree does not wrap another WS-Federation relying party and does not need libxml2.
 
 ## Live sign-in
 

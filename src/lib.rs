@@ -3,10 +3,12 @@
 
 pub mod cli;
 pub mod config;
+mod cryptotable;
 pub mod demo;
 pub mod encryption;
 pub mod error;
 pub mod httpclient;
+mod joseprovider;
 pub mod metadata;
 pub mod names;
 #[cfg(feature = "pep")]
@@ -16,9 +18,12 @@ pub mod replay;
 pub mod signature;
 pub mod sigalg;
 pub mod ssf;
+mod tlsprovider;
 pub mod token;
+pub mod token_cache;
 pub mod x509util;
 pub mod xml;
+mod xmlprovider;
 pub mod xmlsigalg;
 
 pub use config::{read_config_file, resolve_config, Resolved};
@@ -69,5 +74,7 @@ mod test_demo;
 mod test_demo_decisions;
 #[cfg(test)]
 mod test_concurrency;
+#[cfg(test)]
+mod test_provider_concurrency;
 #[cfg(test)]
 mod test_sig_interop;

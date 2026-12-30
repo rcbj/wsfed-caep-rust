@@ -31,7 +31,7 @@ impl SignalsLog for StdLog {
     fn error(&self, message: &str) { eprintln!("{message}"); }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SignalEvent {
     pub event_type: String,
     pub payload: Value,
@@ -41,6 +41,24 @@ pub struct SignalEvent {
     pub ended: bool,
     pub iat: Option<f64>,
     pub txn: Option<String>,
+}
+
+/// Prints the event without the local session ids it ended, or the
+/// subject's values: only their count and kinds.
+impl std::fmt::Debug for SignalEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut kinds: Vec<&str> = self.subject.keys().map(String::as_str).collect();
+        kinds.sort_unstable();
+        f.debug_struct("SignalEvent")
+            .field("event_type", &self.event_type)
+            .field("jti", &self.jti)
+            .field("subject", &format_args!("[redacted: {}]", kinds.join(", ")))
+            .field("sessions", &format_args!("[{} redacted]", self.sessions.len()))
+            .field("ended", &self.ended)
+            .field("iat", &self.iat)
+            .field("txn", &self.txn)
+            .finish_non_exhaustive()
+    }
 }
 
 pub struct TlsConfig {
@@ -317,19 +335,26 @@ impl SignalsReceiver {
     /// What Add Subject and Remove Subject have done.
     pub fn subjects_health(&self) -> SubjectsHealth { self.subjects.lock().unwrap().clone() }
 
-    fn forget(&self, local_id: &str) {
+    fn forget(&self, local_id: &str) { self.forget_with(local_id, None); }
+
+    // `marker`: take the session only while it still carries it.
+    fn forget_with(&self, local_id: &str, marker: Option<&str>) {
         // The subject is known only from the tracked entry; look it up, lock
         // the subject, then take the entry under that lock.
         let Some(peek) = self.index.get(local_id) else { return };
         let lock = self.subject_lock(&peek);
         let held = lock.as_ref().map(|item| item.lock().unwrap_or_else(|e| e.into_inner()));
-        self.forget_locked(local_id);
+        self.forget_locked(local_id, marker);
         drop(held);
         self.release_subject_lock(&peek, lock);
     }
 
-    fn forget_locked(&self, local_id: &str) {
-        let Some(session) = self.index.take(local_id) else { return };
+    fn forget_locked(&self, local_id: &str, marker: Option<&str>) {
+        let taken = match marker {
+            Some(marker) => self.index.take_if_marker(local_id, marker),
+            None => self.index.take(local_id),
+        };
+        let Some(session) = taken else { return };
         let others = if !session.person.is_empty() {
             self.index.by_person(&session.person)
         } else if !session.email.is_empty() {
@@ -650,7 +675,7 @@ impl SignalsReceiver {
         for (event_type, body) in events {
             let sub = if payload.get("sub_id").is_some() { payload.get("sub_id").cloned().unwrap_or(Value::Null) } else { body.get("subject").cloned().unwrap_or(Value::Null) };
             let subject = subject_of(&sub, &issuer);
-            let sessions = self.sessions_for(&event_type, &subject);
+            let sessions = self.signed_in_by(self.sessions_for(&event_type, &subject), payload.get("iat").and_then(|value| value.as_f64()));
             let mut ended = self.end_on.iter().any(|item| item == &event_type) && !sessions.is_empty();
             let mut event = SignalEvent {
                 event_type: event_type.clone(),
@@ -663,13 +688,20 @@ impl SignalsReceiver {
                 txn: payload.get("txn").and_then(|value| value.as_str()).map(|value| value.to_string()),
             };
             if ended {
+                let before: Vec<_> = sessions.iter().map(|local_id| self.index.marker(local_id)).collect();
                 if let Err(err) = (self.on_end)(&sessions, &event) {
                     self.log.error(&format!("ssf: onEndSessions threw for {event_type} (SET {jti} is still acknowledged): {err}"));
                     ended = false;
                     event.ended = false;
                 }
                 if ended {
-                    for local_id in &sessions { self.forget(local_id); }
+                    // A sign-in tracked again while the callback ran is a
+                    // new one, and stays followed: each is taken, under the
+                    // subject lock, only while it still carries the marker
+                    // read before.
+                    for (local_id, marker) in sessions.iter().zip(&before) {
+                        if let Some(marker) = marker { self.forget_with(local_id, Some(marker)); }
+                    }
                 }
             }
             let handlers = {
@@ -689,17 +721,47 @@ impl SignalsReceiver {
 
     fn sessions_for(&self, event_type: &str, subject: &HashMap<String, String>) -> Vec<String> {
         if event_type == events::event("verification") || event_type == events::event("stream_updated") { return Vec::new(); }
+        let mut by_session = Vec::new();
         if let Some(idp_session) = subject.get("idp_session") {
             if !idp_session.is_empty() {
                 let person = subject.get("person").map(String::as_str).unwrap_or("");
                 let found = self.index.by_idp_session_of(idp_session, person);
-                if !found.is_empty() || event_type == events::event("session_revoked") { return found; }
+                // Only CAEP session-revoked is about one session; every other
+                // event naming `{user, session}` is about the whole account.
+                if event_type == events::event("session_revoked") { return found; }
+                by_session = found;
             }
         }
         if let Some(person) = subject.get("person") { if !person.is_empty() { return self.index.by_person(person); } }
         if let Some(email) = subject.get("email") { if !email.is_empty() { return self.index.by_email(email); } }
-        Vec::new()
+        // An account-wide event that names only a session: every session of
+        // the people who own a session there, and that session's alone when
+        // nobody does.
+        let mut owners: Vec<String> = by_session.iter().filter_map(|local_id| self.index.get(local_id)).map(|session| session.person).filter(|person| !person.is_empty()).collect();
+        owners.sort();
+        owners.dedup();
+        if owners.is_empty() {
+            return by_session;
+        }
+        let mut out: Vec<String> = owners.iter().flat_map(|person| self.index.by_person(person)).collect();
+        for local_id in by_session {
+            if !out.contains(&local_id) {
+                out.push(local_id);
+            }
+        }
+        out
     }
+
+    /// A SET ends only sessions signed in at or before the earlier of its
+    /// `iat` and its arrival plus a minute; a session whose sign-in time is
+    /// unknown counts as covered.
+    fn signed_in_by(&self, sessions: Vec<String>, iat: Option<f64>) -> Vec<String> {
+        let arrival = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let iat_ms = iat.filter(|at| at.is_finite() && *at > 0.0 && *at < (u64::MAX / 1000) as f64).map(|at| (at * 1000.0) as u64).unwrap_or(arrival);
+        let cutoff = iat_ms.min(arrival).saturating_add(60_000);
+        sessions.into_iter().filter(|local_id| self.index.created_at_ms(local_id).map_or(true, |at| at <= cutoff)).collect()
+    }
+
 
     fn discover(&self) -> Result<Map<String, Value>> {
         let url = format!("{}/.well-known/ssf-configuration", self.transmitter);

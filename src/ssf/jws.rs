@@ -61,12 +61,24 @@ pub fn verify_compact_jws(token: &str, keys: &[Map<String, Value>]) -> Result<(M
         let suffix = if kid.is_empty() { String::new() } else { format!(" with kid {kid}") };
         return Err(fail("signature", format!("the transmitter publishes no {kty} signing key{suffix}")));
     }
-    let data = format!("{}.{}", parts[0], parts[1]);
-    let signature = b64url(parts[2], "signature")?;
+    b64url(parts[2], "signature")?;
+    // The provider (josekit, or this crate's own code for the algorithms
+    // josekit lacks) is the algorithm table's choice: joseprovider.rs.
     for jwk in candidates {
-        if sigalg::verify_jwk(jwk, &alg, data.as_bytes(), &signature) {
+        if kty == "RSA" && rsa_bits(jwk) < sigalg::RSA_MIN_BITS {
+            continue;
+        }
+        if crate::joseprovider::verify_compact(token, jwk, &alg) {
             return Ok((header, payload));
         }
     }
     Err(fail("signature", "the SET's signature does not verify against the transmitter's keys"))
+}
+
+/// The size of an RSA JWK's modulus `n` in bits (whole octets), 0 without one.
+fn rsa_bits(jwk: &Map<String, Value>) -> usize {
+    let n = jwk.get("n").and_then(|v| v.as_str()).and_then(|v| URL_SAFE_NO_PAD.decode(v).ok()).unwrap_or_default();
+    let n: &[u8] = &n[n.iter().take_while(|b| **b == 0).count()..];
+    // As rsa::RsaPublicKey::size(): whole octets of the modulus.
+    n.len() * 8
 }
