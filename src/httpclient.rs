@@ -128,11 +128,12 @@ pub(crate) fn refuse_unsafe_characters(url: &str, code: &str) -> Result<()> {
 
 /// Refuses a plain http URL unless it names a loopback host: 127.0.0.0/8,
 /// ::1 or the name localhost, where the bytes never leave the machine. A URL
-/// with userinfo is never loopback, so "http://localhost:80@host/" cannot pass
-/// as localhost: it is read as the host after the last `@`, as the WHATWG URL
-/// Standard reads it (and `send` refuses userinfo before anything is dialled).
-/// The URL is parsed with src/http_url.rs, and no name is resolved. The message names the scheme and host[:port]
-/// only: never userinfo, path, query or a secret.
+/// with userinfo is never loopback, so "http://localhost:80@host/" cannot
+/// pass as localhost: it is read as the host after the last `@`, as the
+/// WHATWG URL Standard reads it (and `send` refuses userinfo before anything
+/// is dialled). The URL is parsed with src/http_url.rs, and no name is
+/// resolved. The message names the scheme and host[:port] only: never
+/// userinfo, path, query or a secret.
 pub(crate) fn refuse_plain_http_off_loopback(url: &str, code: &str) -> Result<()> {
     if !url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://")) { return Ok(()); }
     let (bare, userinfo) = match without_userinfo(url) {
