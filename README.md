@@ -45,6 +45,10 @@ The generated certificate's subject is `CN=wsfed-caep-rust demo RP, OU=<realm>` 
 
 **Plain http.** Federation metadata from a URL and every Shared Signals transmitter call (configuration, JWKS, stream, poll) use https. A plain `http://` URL is refused before any connection unless its host is loopback (`127.0.0.0/8`, `::1`, `localhost`), because metadata carries the signing keys and Shared Signals carry SETs and the bearer token. Redirects are not followed. A URL with userinfo is never loopback, and a URL holding whitespace or a control character is refused. The `WsFedError` keeps the fetch's code (`metadata`, `ssf`) and its message names the scheme and host only. There is no opt-out. The relying party's own realm and reply URL may stay http: they are never fetched.
 
+## Session and replay state
+
+The Shared Signals receiver's session index is sealed in memory (AES-256-GCM under a random key held only in this process), and every record is found by HMACs of its local session id, person, email and identity provider session. The replay cache keys assertions by an HMAC of their id. The events that end sessions by default are unchanged. Nothing new needs configuring. Every default and option is in [Session and replay state security](docs/token-cache.md).
+
 ## Embedded PEP (features `pep` and `local`)
 
 Ask iya-sts's authorization policy whether a signed-in person may act on a resource, through the embedded Remote PEP (the shared [`iya-pep`](https://github.com/rcbj/iya-pep-rust) crate; iya-sts [#1206](https://github.com/rcbj/iya-sts/issues/1206)). **[docs/remote-pep.md](docs/remote-pep.md) is the full guide**: setting up iya-sts, choosing `central` or `local`, every configuration member, obligations, policy-change events, operating it and troubleshooting.
@@ -87,6 +91,10 @@ A web application shares this library between its request threads. The contract:
 The demo serves requests on a fixed pool of 16 threads (`demo::WORKERS`), each answering one connection at a time with a 10 s read timeout, so a burst of connections waits in the backlog instead of each getting a thread, and a client that stalls holds one worker. Per-user state lives in each session, keyed by the signed `wsfed_caep_rust_sid` cookie; nothing is process-wide but the events log, which every signed-in user sees (a demonstration choice the Events tab states). A CAEP `session-revoked` ends only the sessions of the person or mail address it names.
 
 `src/test_concurrency.rs` is the concurrency suite (every test is named `concurrency_*`): threads released together by a barrier, repeated over many rounds. It covers several users signing in at once through the demo (in process and over real sockets, with stalled clients), one assertion posted from many threads, the session index and the replay cache under concurrent use, a `session-revoked` for one of several signed-in users, concurrent `track` and `untrack` of one person, concurrent starts, a stop during a start, and polls racing `stop`. `cargo test concurrency` runs it alone; `docker build --target test .` (and CI) runs it with everything else.
+
+## Building
+
+TLS is rustls on the aws-lc-rs provider, which prefers the hybrid post-quantum key exchange X25519MLKEM768 (X25519 is still offered). Building aws-lc-rs needs **cmake and a C compiler** (and NASM on Windows); the Dockerfile installs cmake, and the Rust image carries gcc. The library names this provider on every TLS configuration it builds (`src/tlsprovider.rs`), so an application that links another rustls provider, or installs a different process default, does not change it.
 
 ## Tests
 

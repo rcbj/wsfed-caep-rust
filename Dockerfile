@@ -3,7 +3,8 @@
 # `docker build --target test` runs the suite in this image.
 # The demo image below does not run it.
 FROM rust:1-bookworm AS test
-RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+# cmake and a C compiler (gcc is in the image) build aws-lc-rs, the TLS provider.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 cmake \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
@@ -13,7 +14,7 @@ RUN cargo test --all-features && cargo test --lib pep_section_is_refused
 
 FROM rust:1-bookworm
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends curl cmake && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY src src
 # src/demo.rs compiles demo/public/styles.css in (include_str!).
