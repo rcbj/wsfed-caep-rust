@@ -88,8 +88,9 @@ fn every_decryption_failure_is_the_same_error() {
     let tampered = run(&format!("{}{}{}", &gcm[..at], flipped, &gcm[at + 1..]), &key).unwrap_err();
     // Not UTF-8, and not the XML element it should be: the same error.
     let not_utf8 = run(&by_hand(&[0xC3, 0x28], "http://www.w3.org/2009/xmlenc11#aes256-gcm", "<xenc:EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p\"/>", 32, 32), &key).unwrap_err();
+    let marked = run(&by_hand(format!("\u{feff}{plain}").as_bytes(), "http://www.w3.org/2009/xmlenc11#aes256-gcm", "<xenc:EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p\"/>", 32, 32), &key).unwrap_err();
     let declared = run(&by_hand(format!("<?xml version=\"1.0\"?>{plain}").as_bytes(), "http://www.w3.org/2009/xmlenc11#aes256-gcm", "<xenc:EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p\"/>", 32, 32), &key).unwrap_err();
-    for err in [&wrong_length, &tampered, &not_utf8, &declared] {
+    for err in [&wrong_length, &tampered, &not_utf8, &declared, &marked] {
         assert_eq!((err.code.as_str(), err.message.as_str()), (wrong_key.code.as_str(), wrong_key.message.as_str()));
     }
     assert_eq!(wrong_key.code, "decryption");
