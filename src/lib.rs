@@ -8,6 +8,7 @@ pub mod demo;
 pub mod encryption;
 pub mod error;
 pub mod httpclient;
+mod http_url;
 mod joseprovider;
 pub mod metadata;
 pub mod names;
@@ -52,6 +53,8 @@ mod test_support;
 mod test_rp;
 #[cfg(test)]
 mod test_x509;
+#[cfg(test)]
+mod test_pem;
 #[cfg(test)]
 mod test_ssf;
 #[cfg(test)]
