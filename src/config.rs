@@ -16,6 +16,8 @@ pub struct Resolved {
     pub idp_metadata: String,
     pub clock_skew_ms: i64,
     pub want_assertions_encrypted: bool,
+    /// `allowCbcEncryption` (default false): accept AES-CBC content.
+    pub allow_cbc_encryption: bool,
     pub allow_unsolicited: bool,
     pub request_token_type: bool,
     pub signals_set: bool,
@@ -125,10 +127,11 @@ pub fn resolve_config(config: &Map<String, Value>, base_dir: &Path) -> Result<Re
     let signals = flag(config.get("signals"), true, "signals")?;
     let want = flag(config.get("wantAssertionsEncrypted"), false, "wantAssertionsEncrypted")?;
     let allow = flag(config.get("allowUnsolicited"), false, "allowUnsolicited")?;
+    let allow_cbc = flag(config.get("allowCbcEncryption"), false, "allowCbcEncryption")?;
     let request_type = flag(config.get("requestTokenType"), true, "requestTokenType")?;
     let mut out = Resolved {
         realm, reply_url: reply, idp_metadata: meta, clock_skew_ms: skew_ms,
-        want_assertions_encrypted: want, allow_unsolicited: allow, request_token_type: request_type,
+        want_assertions_encrypted: want, allow_cbc_encryption: allow_cbc, allow_unsolicited: allow, request_token_type: request_type,
         signals_set: false, signals: true, private_key: None, certificate: None, idp_ca: String::new(), idp_entity_id: String::new(), pep: None,
         ssf_client_certificate: String::new(), ssf_client_key: String::new(),
     };
