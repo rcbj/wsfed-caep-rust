@@ -594,6 +594,41 @@ mod with_pep {
         assert_eq!(pep.status().event_stream, crate::pep::EventStream::Down);
     }
 
+    /// A poll still in flight when `stop` is called reports nothing when it
+    /// finishes: the PEP is left `down`. The poll thread's first poll is
+    /// held, once the transmitter has answered, until `stop` has been
+    /// called, which is the order a slow transmitter produces by chance.
+    #[test]
+    fn a_poll_that_finishes_after_stop_leaves_the_stream_down() {
+        let pdp = start_pdp();
+        let rp = create(json!({"pep": pep_section(pdp, "held", json!({"permitCacheMs": 30000, "signals": true}))})).unwrap();
+        let tx = Stub::new();
+        let receiver = SignalsReceiver::new(&tx.url, Arc::new(|_, _| Ok(())), ReceiverOptions {
+            poll_interval_ms: 60_000,
+            pep: rp.pep().cloned(),
+            ..ReceiverOptions::default()
+        }).unwrap();
+        let _stop = Stop(receiver.clone());
+        let pep = rp.pep().cloned().unwrap();
+        let hold = receiver.hold_next_poll();
+        receiver.start().unwrap();
+        assert_eq!(pep.status().event_stream, crate::pep::EventStream::Requested);
+        // The poll thread's first poll has its answer and waits for the stop.
+        hold.wait_until_held();
+        receiver.stop();
+        assert_eq!(pep.status().event_stream, crate::pep::EventStream::Down, "a poll that finished after stop reported the stream up");
+        assert!(!receiver.is_running());
+        // A poll an application starts on a stopped receiver reports nothing.
+        receiver.poll_once().unwrap();
+        assert_eq!(pep.status().event_stream, crate::pep::EventStream::Down, "a poll on a stopped receiver reported the stream up");
+
+        // A new start after that stop reports the stream again.
+        receiver.start().unwrap();
+        assert_eq!(pep.status().event_stream, crate::pep::EventStream::Requested);
+        receiver.stop();
+        assert_eq!(pep.status().event_stream, crate::pep::EventStream::Down);
+    }
+
     #[test]
     fn the_demo_route_needs_a_sign_in() {
         let pdp = start_pdp();
