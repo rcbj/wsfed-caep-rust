@@ -41,8 +41,10 @@ shake = "0.1"
 signature = "3"
 slh-dsa = "0.2.0"
 ua-cryptography-xml-c14n = "0.1.6"
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-ureq = "3.5"
+# TLS on aws-lc-rs, named on every configuration (src/tlsprovider.rs);
+# building it needs cmake and a C compiler.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 url = "2"
 # The standard XML Signature and XML Encryption library (BSD-2-Clause), on
 # its RustCrypto provider: src/xmlprovider.rs routes every row of the
