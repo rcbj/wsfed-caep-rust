@@ -52,8 +52,8 @@ impl Resolved {
         use rsa::pkcs8::EncodePrivateKey;
         let certificate = self.certificate.as_ref()?;
         let key = self.private_key.as_ref()?.to_pkcs8_der().ok()?;
-        let cert_pem = crate::x509util::pem_encode("CERTIFICATE", &certificate.der);
-        let key_pem = crate::x509util::pem_encode("PRIVATE KEY", key.as_bytes());
+        let cert_pem = crate::x509util::pem_encode("CERTIFICATE", &certificate.der).ok()?;
+        let key_pem = crate::x509util::pem_encode("PRIVATE KEY", key.as_bytes()).ok()?;
         Some((cert_pem, key_pem))
     }
 }

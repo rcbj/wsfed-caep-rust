@@ -165,9 +165,9 @@ pub fn create_named_key_pair(name: &CertificateName, days: i64, bits: usize) -> 
         tlv(0x03, &[&body])
     };
     let der = seq(&[&tbs, &sha256_rsa, &bit]);
-    let certificate_pem = pem_encode("CERTIFICATE", &der);
+    let certificate_pem = pem_encode("CERTIFICATE", &der)?;
     let pkcs8 = private_key.to_pkcs8_der().map_err(|err| fail("config", err.to_string()))?;
-    let private_key_pem = pem_encode("PRIVATE KEY", pkcs8.as_bytes());
+    let private_key_pem = pem_encode("PRIVATE KEY", pkcs8.as_bytes())?;
     Ok(KeyPair { private_key_pem, certificate_pem, certificate_der: der, private_key })
 }
 
@@ -186,28 +186,63 @@ pub fn load_cert(pem_text: &str) -> Result<IdpCert> {
     cert_from_der(&der)
 }
 
-/// One PEM block (RFC 7468): base64 in 64-column lines, CRLF line endings.
-pub(crate) fn pem_encode(label: &str, der: &[u8]) -> String {
-    pem_rfc7468::encode_string(label, pem_rfc7468::LineEnding::CRLF, der).unwrap_or_default()
+/// One PEM block (RFC 7468): base64 in 64-column lines, CRLF line endings,
+/// byte for byte what `pem::encode` wrote. It fails only for a label RFC 7468
+/// does not allow, which no caller here passes; the error is returned, never
+/// an empty string.
+pub(crate) fn pem_encode(label: &str, der: &[u8]) -> Result<String> {
+    pem_rfc7468::encode_string(label, pem_rfc7468::LineEnding::CRLF, der).map_err(|err| fail("config", format!("a PEM block cannot be written: {err}")))
 }
 
-/// The contents of the first PEM block in `text`, whatever comes before or
-/// after it (the rest of a chain, an explanatory line), its base64 wrapped at
-/// any width. `None` when there is no whole block, or it is not base64.
+/// The contents of the first PEM block in `text`, read as tolerantly as
+/// `pem::parse` read it: whatever comes before or after the block (the rest
+/// of a chain, an explanatory line), and the base64 wrapped at any width or
+/// not at all, with any mix of CRLF and LF, blank lines, indentation,
+/// trailing spaces and no final newline; RFC 1421 headers (`Proc-Type: ...`
+/// and the blank line after them) are set aside. Every ASCII whitespace
+/// character in the body is dropped, and what is left is decoded strictly
+/// (standard alphabet, padding required). `None` when there is no whole
+/// block, the END label is not the BEGIN label, or the body is not base64.
 fn first_pem_block(text: &str) -> Option<Vec<u8>> {
     const BEGIN: &str = "-----BEGIN ";
-    let start = text.find(BEGIN)?;
-    let rest = &text[start..];
-    let label = &rest[BEGIN.len()..BEGIN.len() + rest[BEGIN.len()..].find("-----")?];
+    const DASHES: &str = "-----";
+    let rest = &text[text.find(BEGIN)? + BEGIN.len()..];
+    let close = rest.find(DASHES)?;
+    let label = &rest[..close];
     if label.is_empty() || label.contains(['\r', '\n']) {
         return None;
     }
+    let after_begin = &rest[close + DASHES.len()..];
     let end_marker = format!("-----END {label}-----");
-    let block = &rest[..rest.find(&end_marker)? + end_marker.len()];
-    let mut decoder = pem_rfc7468::Decoder::new_detect_wrap(block.as_bytes()).ok()?;
-    let mut der = Vec::new();
-    decoder.decode_to_end(&mut der).ok()?;
-    Some(der)
+    let body = without_pem_headers(&after_begin[..after_begin.find(&end_marker)?]);
+    let base64: String = body.chars().filter(|ch| !ch.is_ascii_whitespace()).collect();
+    STANDARD.decode(base64).ok()
+}
+
+/// A PEM body without its RFC 1421 headers: when the first line that is not
+/// blank holds a `:` (base64 never does), the lines up to and including the
+/// next blank line are headers.
+fn without_pem_headers(body: &str) -> &str {
+    let mut lines = body.split_inclusive('\n');
+    let mut offset = 0;
+    let mut in_headers = false;
+    for line in lines.by_ref() {
+        let blank = line.trim().is_empty();
+        if !in_headers {
+            if blank {
+                offset += line.len();
+                continue;
+            }
+            if !line.contains(':') {
+                return body;
+            }
+            in_headers = true;
+        } else if blank {
+            return &body[offset + line.len()..];
+        }
+        offset += line.len();
+    }
+    body
 }
 
 pub fn cert_from_der(der: &[u8]) -> Result<IdpCert> {

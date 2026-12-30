@@ -60,7 +60,7 @@ x509-cert = { version = "0.3", default-features = false }
 aes-gcm = { version = "0.11", features = ["zeroize"] }
 zeroize = "1"
 # The embedded iya-sts PEP (the `pep` feature; iya-sts#1206).
-iya-pep = { version = "0.2", optional = true, default-features = false, features = ["rustls"] }
+iya-pep = { version = "0.2", optional = true }
 
 # The token cache's opt-in hardening helper (setrlimit, prctl, mlockall).
 [target.'cfg(unix)'.dependencies]
@@ -79,6 +79,8 @@ x509-parser = "0.18"
 # The differential test of src/http_url.rs, which stands where url stood, and
 # the tests' reading of the URLs the library writes.
 url = "2"
+# Its cross-check against http::Uri, what ureq 3 parses a URL into.
+http = "1"
 
 [features]
 # The embedded iya-sts PEP in `central` mode: every decision is an AuthZEN

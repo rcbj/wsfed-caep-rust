@@ -54,6 +54,8 @@ mod test_rp;
 #[cfg(test)]
 mod test_x509;
 #[cfg(test)]
+mod test_pem;
+#[cfg(test)]
 mod test_ssf;
 #[cfg(test)]
 mod test_http;
